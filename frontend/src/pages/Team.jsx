@@ -1,5 +1,5 @@
 import { useEffect, useState, useCallback } from "react"
-import { Copy, Check, Trash2, Crown, UserPlus, LogOut, Link2, X } from "lucide-react"
+import { Copy, Check, Trash2, Crown, UserPlus, LogOut, Link2, X, ShieldOff } from "lucide-react"
 import API from "../api/api"
 import DashboardLayout from "../Layout/DashboardLayout"
 import Loader from "../components/Loader"
@@ -129,6 +129,13 @@ export default function Team() {
                         <span className={`${badgeCls} ${ROLE_STYLE[m.role]}`}>{ROLE_LABEL[m.role]}</span>
                       )}
 
+                      {manageable && m.two_factor && (
+                        <button title="Reset two-step verification" aria-label={`Reset two-step verification for ${m.name}`} className="text-emerald-100/35 transition hover:text-amber-300"
+                          onClick={() => window.confirm(`Turn off two-step verification for ${m.name}? Only do this if they lost their phone and recovery codes. They will be signed out everywhere.`) &&
+                            act(() => API.post(`/workspace/members/${m.user_id}/reset-2fa`), "Two-step verification was reset")}>
+                          <ShieldOff size={16} />
+                        </button>
+                      )}
                       {me === "owner" && m.role !== "owner" && (
                         <button title="Make owner" aria-label={`Make ${m.name} the owner`} className="text-emerald-100/35 transition hover:text-amber-300"
                           onClick={() => window.confirm(`Make ${m.name} the owner? You will become an Admin.`) &&

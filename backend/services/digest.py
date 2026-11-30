@@ -47,7 +47,7 @@ def run_digest(now=None):
     now = now or datetime.now(timezone.utc)
     result = {"sent": 0, "skipped_recently": 0, "nothing_to_report": 0, "no_email_configured": 0}
 
-    for user in users_collection.find({"email_digest": {"$ne": False}, "email_notifications": {"$ne": False}}):
+    for user in users_collection.find({"email_digest": {"$ne": False}, "email_notifications": {"$ne": False}, "email_verified": {"$ne": False}}):
         last = parse_when(user.get("last_digest_at") or "")
         if last and now - last < timedelta(days=GAP_DAYS):
             result["skipped_recently"] += 1

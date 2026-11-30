@@ -49,6 +49,9 @@ activity_collection = _LazyCollection("activity_log")
 notifications_collection = _LazyCollection("notifications")
 comments_collection = _LazyCollection("comments")
 password_resets_collection = _LazyCollection("password_resets")
+email_verifications_collection = _LazyCollection("email_verifications")
+login_challenges_collection = _LazyCollection("login_challenges")
+twofa_failures_collection = _LazyCollection("twofa_failures")
 
 
 def ensure_indexes():
@@ -67,6 +70,10 @@ def ensure_indexes():
         (notifications_collection, [("user_id", 1), ("created_at", -1)], {}),
         (password_resets_collection, [("token_hash", 1)], {"unique": True}),
         (password_resets_collection, [("user_id", 1)], {}),
+        (email_verifications_collection, [("token_hash", 1)], {"unique": True}),
+        (email_verifications_collection, [("user_id", 1)], {}),
+        (login_challenges_collection, [("challenge_hash", 1)], {"unique": True}),
+        (twofa_failures_collection, [("user_id", 1), ("at", -1)], {}),
         (comments_collection, [("workspace_id", 1), ("object_type", 1), ("object_id", 1), ("created_at", 1)], {}),
     ]
     for coll, keys, opts in specs:

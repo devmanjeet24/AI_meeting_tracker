@@ -20,7 +20,7 @@ def _authenticate():
         return jsonify({"error": "Token missing"}), 401
 
     data = verify_token(token)
-    if not data or "email" not in data:
+    if not data or "email" not in data or data.get("purpose"):
         return jsonify({"error": "Invalid token"}), 401
 
     user = users_collection.find_one({"email": data["email"]})

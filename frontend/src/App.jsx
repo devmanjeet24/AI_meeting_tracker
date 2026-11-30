@@ -17,6 +17,7 @@ import AskAI from "./pages/AskAI"
 import Insights from "./pages/Insights"
 import ForgotPassword from "./pages/ForgotPassword"
 import ResetPassword from "./pages/ResetPassword"
+import VerifyEmail from "./pages/VerifyEmail"
 
 export default function App(){
 
@@ -33,6 +34,8 @@ export default function App(){
         <Route path="/forgot" element={<ForgotPassword/>}/>
 
         <Route path="/reset" element={<ResetPassword/>}/>
+
+        <Route path="/verify" element={<VerifyEmail/>}/>
 
         <Route
         path="/dashboard"

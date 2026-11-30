@@ -32,6 +32,19 @@ class Config:
     CRON_SECRET = os.getenv("CRON_SECRET")
 
     PASSWORD_RESET_TTL_MINUTES = 60
+
+    # New accounts must confirm their email before the app emails them (only enforced when email is
+    # actually configured, or DEV_LOG_EMAILS is on). Accounts that already exist count as verified.
+    REQUIRE_EMAIL_VERIFICATION = os.getenv("REQUIRE_EMAIL_VERIFICATION", "1") != "0"
+    EMAIL_VERIFY_TTL_HOURS = 24
+
+    # Key that encrypts secrets stored in the database (two-factor secrets). Set your own long random
+    # string in production; if unset a key is derived from JWT_SECRET (then changing JWT_SECRET would make
+    # stored 2FA secrets unreadable).
+    DATA_ENCRYPTION_KEY = os.getenv("DATA_ENCRYPTION_KEY")
+    TWOFA_CHALLENGE_MINUTES = 5
+    TWOFA_MAX_ATTEMPTS_PER_CHALLENGE = 5
+    TWOFA_MAX_FAILURES_PER_15_MIN = 10
     # Dev only: when email is NOT configured, print outgoing mail (incl. reset links) to the server log.
     DEV_LOG_EMAILS = os.getenv("DEV_LOG_EMAILS") == "1"
     MAX_REQUEST_BYTES = 3 * 1024 * 1024

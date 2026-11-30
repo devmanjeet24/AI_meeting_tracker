@@ -4,7 +4,7 @@ from bson.errors import InvalidId
 from flask import g
 from config import Config
 from database.db import notifications_collection, users_collection
-from services import mailer
+from services import mailer, verification
 
 
 def _user(user_id):
@@ -32,7 +32,7 @@ def notify(user_id, ntype, title, body="", link="/my-tasks", email=True, workspa
         })
         if email and mailer.enabled():
             user = _user(user_id)
-            if user and user.get("email_notifications", True):
+            if user and user.get("email_notifications", True) and verification.is_verified(user):
                 mailer.send_email(
                     user["email"],
                     f"[AI Meeting Tracker] {title}",

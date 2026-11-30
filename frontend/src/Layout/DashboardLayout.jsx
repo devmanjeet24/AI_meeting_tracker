@@ -4,6 +4,7 @@ import AppSidebar from "../components/AppSidebar"
 import FloatingShapes from "../components/fx/FloatingShapes"
 import CommandPalette from "../components/CommandPalette"
 import NotificationBell from "../components/NotificationBell"
+import VerifyBanner from "../components/VerifyBanner"
 import useUser from "../hooks/useUser"
 
 export default function DashboardLayout({ title, subtitle, actions, children }) {
@@ -45,6 +46,8 @@ export default function DashboardLayout({ title, subtitle, actions, children }) 
             </div>
 
           </header>
+
+          <VerifyBanner />
 
           <main className="page-in mx-auto w-full max-w-6xl flex-1 px-4 py-8 md:px-8">
 

@@ -6,6 +6,7 @@ import API from "../api/api"
 import AuthLayout from "../components/AuthLayout"
 import Field from "../components/fx/Field"
 import Magnetic from "../components/fx/Magnetic"
+import TwoFactorStep from "../components/TwoFactorStep"
 import CinematicTransition from "../components/fx/CinematicTransition"
 import { errorMessage } from "../lib/ui"
 
@@ -28,6 +29,7 @@ export default function Auth() {
   const [notice, setNotice] = useState("")
   const [show, setShow] = useState(false)
   const [origin, setOrigin] = useState(null)
+  const [challenge, setChallenge] = useState(null)      // set when the password was right but a 2FA code is still needed
 
   const isLogin = mode === "login"
 
@@ -45,6 +47,41 @@ export default function Auth() {
     navigate((next === "login" ? "/" : "/register") + location.search, { replace: true })
   }
 
+  // Shared by the password-only sign-in and the 2FA second step.
+  const finishLogin = async (token) => {
+    localStorage.setItem("token", token)
+
+    if (inviteToken && invite) {
+      // existing account opened an invite link: join the team before entering the app
+      try { await API.post("/workspace/invites/accept", { token: inviteToken }) }
+      catch (e) {
+        localStorage.removeItem("token")
+        setError(errorMessage(e, "Could not join the team with this invite."))
+        setChallenge(null)
+        setLoading(false)
+        return
+      }
+    }
+
+    const r = btnRef.current?.getBoundingClientRect()
+    setOrigin(r ? { x: r.left + r.width / 2, y: r.top + r.height / 2 } : { x: window.innerWidth / 2, y: window.innerHeight / 2 })
+    // keep the button busy during the transition
+  }
+
+  const onSubmitCode = async (code) => {
+    setError(""); setLoading(true)
+    try {
+      const res = await API.post("/auth/login/2fa", { challenge, code })
+      await finishLogin(res.data.token)
+      return
+    } catch (err) {
+      const msg = errorMessage(err, "Could not verify the code. Please try again.")
+      if (err.response?.status === 401 && /sign in again|expired/i.test(msg)) setChallenge(null)   // the attempt is over: start again
+      setError(msg)
+    }
+    setLoading(false)
+  }
+
   const onSubmit = async (data) => {
 
     setError(""); setNotice("")
@@ -55,29 +92,24 @@ export default function Auth() {
       if (isLogin) {
 
         const res = await API.post("/auth/login", { email: data.email, password: data.password })
-        localStorage.setItem("token", res.data.token)
 
-        if (inviteToken && invite) {
-          // existing account opened an invite link: join the team before entering the app
-          try { await API.post("/workspace/invites/accept", { token: inviteToken }) }
-          catch (e) {
-            localStorage.removeItem("token")
-            setError(errorMessage(e, "Could not join the team with this invite."))
-            setLoading(false)
-            return
-          }
+        if (res.data.requires_2fa) {          // password was right; ask for the second step
+          setChallenge(res.data.challenge)
+          setLoading(false)
+          return
         }
 
-        const r = btnRef.current?.getBoundingClientRect()
-        setOrigin(r ? { x: r.left + r.width / 2, y: r.top + r.height / 2 } : {})
-        return // keep the button busy during the transition
+        await finishLogin(res.data.token)
+        return
 
       }
 
-      await API.post("/auth/register", { name: data.name, email: data.email, password: data.password, invite_token: invite ? inviteToken : undefined })
+      const reg = await API.post("/auth/register", { name: data.name, email: data.email, password: data.password, invite_token: invite ? inviteToken : undefined })
       setMode("login")
       navigate("/", { replace: true })
-      setNotice(invite ? `Account created. Sign in to join ${invite.workspace_name}.` : "Account created. Sign in to continue.")
+      setNotice(invite ? `Account created. Sign in to join ${invite.workspace_name}.`
+        : reg.data.verification_sent ? "Account created. We sent a confirmation link to your email. Sign in to continue."
+        : "Account created. Sign in to continue.")
 
     } catch (err) {
 
@@ -91,6 +123,17 @@ export default function Auth() {
 
     setLoading(false)
 
+  }
+
+  if (challenge) {
+    return (
+      <>
+        <AuthLayout>
+          <TwoFactorStep onSubmit={onSubmitCode} loading={loading} error={error} onBack={() => { setChallenge(null); setError("") }} />
+        </AuthLayout>
+        {origin && <CinematicTransition origin={origin} onDone={() => navigate("/dashboard")} />}
+      </>
+    )
   }
 
   return (

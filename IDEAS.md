@@ -325,3 +325,109 @@ Effect on the phase plan in 5.7: Phase 5 no longer includes the *In Review -> Do
 - Tests: 243 passing. Each rule above was verified by breaking it on purpose (one first attempt at the daylight-saving mutation was invalid, because Python's aware-datetime arithmetic is already wall-clock; the corrected mutation, doing the arithmetic in UTC, is caught).
 - **One unexplained flake:** the first browser run failed to show the "Since last time" card; two later runs (and a dedicated debug run) passed. Cause not found, not reproduced.
 - **Not built:** audio transcription (needs Groq Whisper, free-tier limits unverified), PDF transcripts, Google sign-in, email verification, per-person RSVP links inside emails.
+
+---
+
+# 6. Phase 8 plan: accounts, Google, audio, PDF, themes, browser tests (PLAN ONLY, nothing below is built)
+
+All of it must stay free (portfolio project, budget ₹0). Facts below are tagged **verified** (seen in official docs or in the code) or **[verify]** (seen only in secondary sources, or not checked). Build in the order given; each step ends with tests, and only then the next one starts.
+
+## 6.0 What each item is, in one line
+| # | Item | What the user gets | Free? |
+|---|---|---|---|
+| 1 | Email verification | An account must prove it owns its email before the app emails it anything | Yes (uses the existing email setup) |
+| 2 | Two-factor login (2FA) | Optional 6-digit code from an authenticator app at login, plus recovery codes | Yes (TOTP is an open standard, no service) |
+| 3 | Google sign-in | "Sign in with Google" button; one click, email already verified | Yes **[verify]** quotas; needs a free Google Cloud project |
+| 4 | PDF transcripts | Upload a text PDF as meeting notes | Yes (`pypdf`, open source) |
+| 5 | Audio to notes | Upload an audio file or record in the browser, get a transcript to edit and analyse | Free tier exists **[verify]** limits |
+| 6 | Google Meet link auto-created | Tick "Create Google Meet" while scheduling instead of pasting a link | Free API **[verify]** works for personal Gmail |
+| 7 | Light theme | A light look with a toggle (and "follow my device") | Yes |
+| 8 | Browser (Playwright) tests | A robot that opens the real app in Chrome and clicks through it, run automatically on every push | Yes (open source) |
+
+## 6.1 Facts checked before planning
+- **Groq speech-to-text, file size (verified in Groq's docs):** 25 MB per file on the free tier, 100 MB on the paid dev tier. https://console.groq.com/docs/speech-to-text
+- **Groq speech-to-text, free-tier rate limits (NOT verified):** only a third-party comparison lists 20 requests/min, 2,000/day, 7,200 audio-seconds/hour and 28,800 audio-seconds/day. Re-check in the Groq console before building; design so a rate-limit answer from Groq shows a clear message instead of an error.
+- **Google Meet via Calendar API (verified mechanics):** `events.insert` with `conferenceData.createRequest` (`conferenceSolutionKey.type = "hangoutsMeet"`) and the query parameter `conferenceDataVersion=1`; the Meet link may appear asynchronously, so poll the request status. https://developers.google.com/workspace/calendar/v3/reference/events/insert
+- **Google Meet for a personal @gmail.com account (NOT verified):** nothing I found confirms it works outside paid Workspace. Step 6 therefore starts with a 30-minute spike using the owner's real Gmail; if it fails, step 6 is dropped and "paste a link" stays.
+- **Google OAuth in Testing mode (secondary sources only, [verify]):** refresh tokens for test users expire after 7 days; publishing the app removes that, and sensitive scopes may require Google's verification. Consequence for the design: sign-in (basic scopes only) and Calendar access (sensitive scope) are two separate connections, so a Calendar problem can never block login, and an expired Calendar token just shows "Reconnect Google Calendar".
+
+## 6.2 Order of work and design
+
+### Round 1: accounts
+**Step 1: Email verification**
+- Register sends a verification link (hashed single-use token, 24 h, same pattern as password reset). Verified flag lives on the user.
+- Why: today anyone can register with someone else's address and the app will then email that person (invites, notifications, digest). Rule: **the app only sends email to verified addresses**, and an unverified user sees a banner with "Resend". They can still use the app (so nothing is locked if email is down).
+- Users who joined through an invite link are verified automatically (the link proved the address). Existing accounts are marked verified once, at upgrade (they were created by the owner themselves); this is a documented one-time grandfathering.
+- If no email provider is configured, verification is skipped (flag `REQUIRE_EMAIL_VERIFICATION` defaults to on only when email is configured).
+
+**Step 2: 2FA (TOTP)**
+- Standard RFC 6238 codes (works with Google Authenticator, Authy, Microsoft Authenticator). Implemented with the standard library (`hmac`), no paid service. QR code drawn in the browser by a small open-source package.
+- Profile: Enable 2FA -> scan QR -> enter a code to confirm -> 10 recovery codes shown once (stored hashed). Disable needs password + a code.
+- Login becomes two steps when 2FA is on: password OK -> short-lived (5 min) challenge -> code or recovery code -> session token. Wrong codes are limited per challenge (5 tries) and per IP, so 6 digits cannot be brute-forced. A password reset never bypasses 2FA.
+- The TOTP secret is stored encrypted (Fernet from the `cryptography` package that is already installed), with its own `DATA_ENCRYPTION_KEY` setting.
+- Accounts that sign in with Google rely on Google's own 2-step verification (documented, not duplicated).
+
+**Step 3: Google sign-in**
+- Browser gets a Google ID token; the backend verifies the signature against Google's public keys (PyJWT's built-in JWKS client, no new library), the audience (our client ID), issuer, expiry and `email_verified`.
+- Account linking rule that prevents "pre-hijacking" (someone registers a victim's email with a password first): when Google signs in to an existing **unverified** password account, the old password is removed and the account becomes verified; for an already verified account Google is simply linked.
+- New Google user -> own workspace as Owner, no password (can set one through "Forgot password"). With an invite link, the Google email must equal the invited email.
+- The button only appears when `VITE_GOOGLE_CLIENT_ID` is set, so the app keeps working without Google.
+- **You must do (free, ~10 min):** Google Cloud Console -> new project -> OAuth consent screen -> create an OAuth client of type "Web application" -> add `http://localhost:5173` and your Vercel URL as authorized JavaScript origins -> copy the client ID into `GOOGLE_CLIENT_ID` (backend) and `VITE_GOOGLE_CLIENT_ID` (frontend).
+
+### Round 2: content and Google Meet
+**Step 4: PDF transcripts**
+- `pypdf` (pure Python). Limits: 2 MB file (existing), 200 pages, 1,000,000 characters of output, encrypted PDFs refused, any parser error is a clean 400. Scanned (image-only) PDFs say "No text found; scanned PDFs are not supported" (OCR would need a paid or heavy tool).
+
+**Step 5: Audio to notes**
+- `POST /upload/audio` (manager+). Accepts mp3, m4a, wav, webm, ogg, flac, mp4 audio up to 25 MB (Groq's free limit); the file type is checked by its first bytes, not its name; nothing is written to disk; sent to Groq's transcription API with the key already used for the AI. Result goes into the notes box so a person can fix it before running the analysis (human in the loop).
+- **In-browser recorder** (browser `MediaRecorder`, microphone permission, low bitrate Opus about 24 kbps, roughly 11 MB per hour) so a normal meeting fits under 25 MB without any server-side audio tools.
+- Per-user hourly cap on audio requests to protect the free quota; Groq's rate-limit answer is turned into a readable message.
+- Larger audio is refused with advice (record at lower quality or split); automatic chunking needs `ffmpeg` and is out of scope.
+
+**Step 6: Google Meet link, auto-created (after the spike in 6.1)**
+- Separate "Connect Google Calendar" button (OAuth code flow on the backend, scope `calendar.events`, incremental consent). Refresh token stored encrypted; `invalid_grant` marks it disconnected and shows "Reconnect".
+- Scheduling gets a checkbox "Create Google Meet". The backend creates the Calendar event on the organiser's calendar, polls until the Meet link exists, stores it as `meet_link` plus `google_event_id`; rescheduling and cancelling update or delete that event. Our own emails and `.ics` files stay as they are. If anything fails, scheduling still succeeds without a link and says so.
+- Attendees need no Calendar access; the Meet link is just a URL. External guests may need the host to admit them (Meet behaviour).
+- **You must do:** in the same Google Cloud project enable "Google Calendar API", create (or reuse) the OAuth client with `GOOGLE_CLIENT_SECRET` and the redirect URI of the backend, and add yourself as a test user.
+
+### Round 3: look and quality
+**Step 7: Light theme**
+- The app hard-codes a dark palette in about 40 files. Instead of editing every file, Tailwind v4 exposes colours as CSS variables, so a `[data-theme="light"]` block can remap the emerald, white and black scales for the whole app. Toggle in the header, default follows the device setting, choice remembered.
+- Risk, stated honestly: remapping can leave a few low-contrast spots. Checks: a script computes the contrast ratio (WCAG) of every text and background pair on each page in both themes and fails below 4.5:1 for normal text. I cannot rely on screenshots on this machine (taking one hangs), so I will lean on computed styles; your own eyes at the end are still the final check.
+
+**Step 8: Browser (Playwright) tests** (explained in plain words in 6.3)
+- Folder `e2e/` with tests for: register and login, invite and join, schedule a meeting and join link, assign and complete a task as a member, role restrictions (a member cannot see manager pages), forgot/reset password, 2FA login, light/dark toggle.
+- Tests run against a throw-away backend started with `MONGO_URI=mock` (in-memory database) and a **fake AI** switch that only works in that mock mode, so no keys, no cost, no flakiness from the network.
+- GitHub Actions workflow runs them on every push **[verify]** free minutes for your repo type.
+
+## 6.3 Playwright in plain words
+Today I check the app by driving a browser by hand each time. Playwright makes that permanent: the same clicks and checks are saved as test files in the repo. One command (`npx playwright test`) opens a real headless Chrome, registers a user, logs in, creates a meeting, clicks buttons and checks the screen shows the right thing, then prints pass or fail. The existing 243 backend tests prove the server rules; Playwright proves the *screens* still work together with it. It is free and open source (it downloads its own browsers, about 150 MB). The benefit for a portfolio: a green "tests" badge and proof that the whole app, not just the API, is tested.
+
+## 6.4 Assumptions made (change any you disagree with before step 1)
+1. Unverified accounts can still use the app, but receive no email.
+2. 2FA is optional per user (not forced), with recovery codes.
+3. A Google-only account has no password until it uses "Forgot password".
+4. The light theme follows the device by default; the toggle overrides it.
+5. Audio is limited to 25 MB per file; longer meetings use the in-browser recorder or lower-quality audio.
+6. If the Meet spike fails, step 6 is dropped rather than replaced by a paid route.
+
+## 6.5 What stays your job
+Create the Google Cloud project and OAuth client (steps 3 and 6), add the environment variables listed above on Render and Vercel, and do the final manual test. Google sign-in and the Calendar link cannot be fully automated because they need a real Google login; I will test the signature checking, linking rules and token handling with locally generated keys, and you will do the one real click-through.
+
+## 6.6 Build log: Phase 8, step 1: email verification (done)
+- **Rule:** the app only emails verified addresses. Applies to notifications, meeting invites (`.ics`), the weekly digest, and to the person who invites others (an unverified account cannot send invitation emails, so nobody can use the app to mail strangers). Exceptions on purpose: the verification mail itself and password-reset mail (they are how you prove the address; a completed reset also verifies the account).
+- **Flow:** register -> link `/verify?token=...` (hashed, single use, 24 h). Banner on every page until confirmed, with Resend (1 per minute). Unverified users can still use the whole app. Invite-link sign-ups are verified instantly (the link proved the address).
+- **Existing accounts:** no `email_verified` field means verified, so no migration was needed and nobody was locked out. `email_verified: false` is only written for new sign-ups.
+- **When it applies:** only when email can really be delivered (Gmail/Brevo configured) or `DEV_LOG_EMAILS=1`; otherwise everyone is verified on sign-up. `REQUIRE_EMAIL_VERIFICATION=0` switches it off.
+- **Tests:** 266 backend tests; six rules were broken on purpose and every break was caught. Browser run: register through the form, banner, blocked invite (403), resend cooldown (429), confirm via the link, banner gone, invite now works (201), link cannot be reused.
+- **Next:** step 2, two-factor login (TOTP).
+
+## 6.7 Build log: Phase 8, step 2: two-step login with an authenticator app (done)
+- **Standard:** TOTP (RFC 6238), 6 digits, 30 s, written with the standard library only. Checked against the official RFC 4226 / 6238 test vectors, and in the browser test the codes were produced by a second, independent implementation (JavaScript) and accepted by the Python server.
+- **Setup (Profile):** password -> QR code (drawn in the browser by `qrcode.react`, ISC licence) plus the key to type by hand -> enter a code -> 10 recovery codes shown once (copy / download, and "I saved them" must be ticked). Turning it on or off signs out every other device.
+- **Sign-in:** a correct password with 2FA on gives NO session, only a `challenge`: a random id stored in the database (not a token, so it can never be used as one; tokens tagged with a `purpose` are also refused by the session check). Second step accepts the current code +-1 step, or a recovery code. Each code works once (replay protection), a challenge allows 5 tries and lives 5 minutes, and an account has at most 10 wrong codes per 15 minutes in total, so starting new challenges cannot brute-force 6 digits.
+- **Secrets at rest:** the TOTP secret is encrypted with Fernet using `DATA_ENCRYPTION_KEY` (or a key derived from `JWT_SECRET`); recovery codes are stored only as keyed hashes. A wrong password never reveals whether 2FA is on.
+- **Lost phone:** an Owner/Admin can reset a teammate's 2FA from the Team page (same hierarchy as removing someone; the person is notified and signed out). For the person running the server, `python scripts/reset_2fa.py <email>`.
+- **Password reset does not bypass 2FA.** Sign-in with Google (step 3) will rely on Google's own two-step verification.
+- **Tests:** 319 backend tests. Ten rules were broken on purpose; three of those did NOT fail the tests at first: two were "equivalent mutants" (MongoDB's `modified_count` already blocked replay and reuse, a second layer), and one revealed a weak test (a forged token was refused for the wrong reason, a missing `iat`, not the purpose tag). The test was fixed and the stronger mutations are all caught now.
+- **Next:** step 3, Google sign-in (needs a Google Cloud OAuth client from you).

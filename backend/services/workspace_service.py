@@ -52,7 +52,7 @@ def workspace_members(workspace_id):
     """[{user_id, name, email, role, joined_at}] sorted owner-first then by name."""
     ms = list(memberships_collection.find({"workspace_id": workspace_id}))
     ids = [ObjectId(m["user_id"]) for m in ms]
-    users = {str(u["_id"]): u for u in users_collection.find({"_id": {"$in": ids}}, {"name": 1, "email": 1})}
+    users = {str(u["_id"]): u for u in users_collection.find({"_id": {"$in": ids}}, {"name": 1, "email": 1, "totp_enabled": 1})}
     order = {"owner": 0, "admin": 1, "manager": 2, "member": 3, "viewer": 4}
     out = []
     for m in ms:
@@ -61,7 +61,7 @@ def workspace_members(workspace_id):
             continue
         out.append({
             "user_id": m["user_id"], "name": u.get("name", ""), "email": u["email"],
-            "role": m["role"], "joined_at": m.get("joined_at"),
+            "role": m["role"], "joined_at": m.get("joined_at"), "two_factor": bool(u.get("totp_enabled")),
         })
     out.sort(key=lambda x: (order.get(x["role"], 9), x["name"].lower()))
     return out

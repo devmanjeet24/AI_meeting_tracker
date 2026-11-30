@@ -32,6 +32,8 @@ Environment variables (`backend/.env`):
 | `FRONTEND_URL` | Optional. Public frontend URL used to build invite links (default `http://localhost:5173`) |
 | `CORS_ORIGINS` | Allowed frontend origin(s). If unset only `localhost:5173` is allowed |
 | `TRUST_PROXY` | Set to `1` behind a proxy (Render) so rate limiting sees real client IPs |
+| `DATA_ENCRYPTION_KEY` | Optional. A long random string that encrypts two-step-verification secrets in the database. Set it once and never change it (if unset it is derived from `JWT_SECRET`). `render.yaml` generates one |
+| `REQUIRE_EMAIL_VERIFICATION` | Optional, default on. New accounts must confirm their email before the app emails them (only applies when email is configured). Set `0` to turn off |
 
 ## Tests
 ```bash

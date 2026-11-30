@@ -10,7 +10,7 @@ from database.db import (
 )
 from middleware.auth_middleware import login_required, require_perm
 from routes.auth_routes import hash_token, find_valid_invite, EMAIL_RE
-from services import activity, mailer
+from services import activity, mailer, verification
 from services.notify import notify_here
 from services.workspace_service import (
     workspace_members, add_member, get_membership, create_personal_workspace,
@@ -59,6 +59,10 @@ def get_workspace():
         "invites": [],
     }
 
+    if not can(g.role, "team.manage"):
+        for m in out["members"]:
+            m.pop("two_factor", None)        # who uses 2FA is only for the people who manage the team
+
     if can(g.role, "team.invite"):
         pending = invites_collection.find(
             {"workspace_id": g.workspace_id, "status": "pending", "expires_at": {"$gt": now()}}
@@ -93,6 +97,9 @@ def create_invite():
 
     if not EMAIL_RE.match(email):
         return {"error": "A valid email is required"}, 400
+
+    if not verification.is_verified(g.user):
+        return {"error": "Confirm your own email address first (check your inbox, or use Resend on the dashboard), then you can invite people."}, 403
 
     if role not in assignable_roles(g.role):
         return {"error": "You cannot invite someone with that role"}, 403
@@ -220,6 +227,27 @@ def change_role(user_id):
     activity.log("role_changed", "member", user_id, before={"role": target["role"]}, after={"role": role}, label=_name(user_id))
     notify_here(user_id, "role_changed", "Your role was changed", f"{g.user_name} made you {role}.", link="/team")
     return {"message": "updated", "role": role}
+
+
+@workspace_bp.route("/members/<user_id>/reset-2fa", methods=["POST"])
+@require_perm("team.manage")
+def reset_member_2fa(user_id):
+    """For a teammate who lost their phone and recovery codes. Same hierarchy as removing someone."""
+    target = _member(user_id)
+    if not target:
+        return {"error": "Member not found"}, 404
+    if not can_manage_target(g.role, target["role"]):
+        return {"error": "You cannot change this member"}, 403
+    user = users_collection.find_one({"_id": _oid(user_id)})
+    if not user or not user.get("totp_enabled"):
+        return {"error": "This person does not use two-factor login"}, 400
+
+    users_collection.update_one({"_id": user["_id"]}, {
+        "$set": {"totp_enabled": False, "pwd_changed_at": int(datetime.now(timezone.utc).timestamp())},
+        "$unset": {"totp_secret_enc": "", "totp_pending_enc": "", "totp_last_step": "", "recovery_codes": ""}})
+    activity.log("2fa_reset", "member", user_id, label=user.get("name"))
+    notify_here(user_id, "security", "Your two-factor login was reset", f"{g.user_name} turned off two-factor login for your account. You can turn it on again in Profile.", link="/profile")
+    return {"message": "Two-factor login was reset"}
 
 
 def _release(user_id):

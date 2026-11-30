@@ -12,7 +12,7 @@ from database.db import (
     users_collection, workspaces_collection, invites_collection, memberships_collection, meetings_collection,
     actions_collection, comments_collection, activity_collection, notifications_collection, password_resets_collection,
 )
-from services import mailer
+from services import mailer, verification, twofa
 from utils.jwt_handler import generate_token
 from utils.ratelimit import rate_limit
 from middleware.auth_middleware import login_required
@@ -85,12 +85,16 @@ def register():
     if users_collection.find_one({"email": email}):
         return {"error": "Email already registered"}, 409
 
+    # an invite link already proved the address; otherwise confirm it when email is really in use
+    needs_verification = invite is None and verification.required()
+
     try:
         result = users_collection.insert_one({
             "name": name,
             "email": email,
             "password": bcrypt.hashpw(password.encode(), bcrypt.gensalt()),
             "created_at": now(),
+            "email_verified": not needs_verification,
         })
     except DuplicateKeyError:
         return {"error": "Email already registered"}, 409
@@ -110,7 +114,10 @@ def register():
     else:
         create_personal_workspace(user)
 
-    return jsonify({"message": "User created"})
+    if needs_verification:
+        verification.issue(user)
+
+    return jsonify({"message": "User created", "verification_sent": needs_verification})
 
 
 @auth_bp.route("/login", methods=["POST"])
@@ -127,6 +134,10 @@ def login():
     # One message for both cases so the API cannot be used to discover registered emails.
     if not user or not bcrypt.checkpw(password.encode(), user["password"]):
         return {"error": "Invalid email or password"}, 401
+
+    # second step: the password alone is not enough. A challenge is NOT a session token.
+    if user.get("totp_enabled"):
+        return {"requires_2fa": True, "challenge": twofa.start_challenge(user)}
 
     return {"token": generate_token(user)}
 
@@ -147,6 +158,9 @@ def me():
         "email": user["email"],
         "email_notifications": user.get("email_notifications", True),
         "email_digest": user.get("email_digest", True),
+        "email_verified": verification.is_verified(user),
+        "totp_enabled": bool(user.get("totp_enabled")),
+        "recovery_codes_left": twofa.recovery_left(user),
         "role": m["role"] if m else None,
         "workspace": {"id": m["workspace_id"], "name": ws["name"] if ws else ""} if m else None,
     }
@@ -268,6 +282,7 @@ def reset_password():
         "pwd_changed_at": int(datetime.now(timezone.utc).timestamp()),    # logs out every old session
     }})
     password_resets_collection.update_many({"user_id": row["user_id"], "status": "pending"}, {"$set": {"status": "revoked"}})
+    verification.mark_verified(row["user_id"])     # the link reached their inbox, so the address is theirs
     return {"message": "Password updated. You can sign in now."}
 
 
@@ -326,3 +341,129 @@ def delete_account():
     activity_collection.update_many({"actor_id": g.user_id}, {"$set": {"actor_name": "Deleted user"}})
     users_collection.delete_one({"_id": g.user["_id"]})
     return {"message": "Account deleted"}
+
+
+# ---------------------------------------------------------------------------
+# Email verification
+# ---------------------------------------------------------------------------
+
+@auth_bp.route("/verify", methods=["POST"])
+@rate_limit("verify", 10)
+def verify_email():
+    token = ((request.get_json(silent=True) or {}).get("token") or "").strip()
+    if not verification.confirm(token):
+        return {"error": "This confirmation link is invalid or has expired"}, 400
+    return {"message": "Email confirmed. Thank you!"}
+
+
+@auth_bp.route("/verify/resend", methods=["POST"])
+@login_required
+@rate_limit("verify-resend", 5)
+def resend_verification():
+    if verification.is_verified(g.user):
+        return {"message": "Your email is already confirmed.", "already_verified": True}
+    if verification.recently_sent(g.user):
+        return {"error": "A link was just sent. Please wait a minute before asking again."}, 429
+    verification.issue(g.user)
+    return {"message": "We sent you a new confirmation link."}
+
+
+# ---------------------------------------------------------------------------
+# Two-factor login (authenticator app)
+# ---------------------------------------------------------------------------
+
+_TWOFA_FIELDS = {"totp_secret_enc": "", "totp_pending_enc": "", "totp_last_step": "", "recovery_codes": ""}
+
+
+def _end_other_sessions(user_id):
+    """Turning 2FA on or off signs every OTHER device out; the caller gets a fresh token."""
+    users_collection.update_one({"_id": user_id}, {"$set": {"pwd_changed_at": int(datetime.now(timezone.utc).timestamp())}})
+    return generate_token(users_collection.find_one({"_id": user_id}))
+
+
+def _needs_password_and_code():
+    """Shared check for the sensitive actions. Returns an error response or None."""
+    data = request.get_json(silent=True) or {}
+    if not bcrypt.checkpw((data.get("password") or "").encode(), g.user["password"]):
+        return {"error": "Password is incorrect"}, 401
+    if not g.user.get("totp_enabled"):
+        return {"error": "Two-factor login is not turned on"}, 400
+    if twofa.too_many_failures(g.user):
+        return {"error": "Too many wrong codes. Try again in 15 minutes."}, 429
+    if not twofa.check_code(g.user, data.get("code")):
+        return {"error": "That code is not right."}, 401
+    return None
+
+
+@auth_bp.route("/login/2fa", methods=["POST"])
+@rate_limit("login2fa", 10)
+def login_second_step():
+    data = request.get_json(silent=True) or {}
+    user, err = twofa.finish_challenge(data.get("challenge"), data.get("code"))
+    if err == "expired":
+        return {"error": "This sign-in expired. Please sign in again."}, 401
+    if err == "locked":
+        return {"error": "Too many wrong codes. Try again in 15 minutes."}, 429
+    if err == "too_many":
+        return {"error": "Too many wrong codes. Please sign in again."}, 401
+    if err:
+        return {"error": "That code is not right."}, 401
+    return {"token": generate_token(user)}
+
+
+@auth_bp.route("/2fa/setup", methods=["POST"])
+@login_required
+@rate_limit("2fa-setup", 5)
+def twofa_setup():
+    if not bcrypt.checkpw(((request.get_json(silent=True) or {}).get("password") or "").encode(), g.user["password"]):
+        return {"error": "Password is incorrect"}, 401
+    if g.user.get("totp_enabled"):
+        return {"error": "Two-factor login is already on"}, 409
+    secret = twofa.new_secret()
+    users_collection.update_one({"_id": g.user["_id"]}, {"$set": {"totp_pending_enc": twofa.encrypt(secret)}})
+    return {"secret": secret, "otpauth_uri": twofa.otpauth_uri(secret, g.user_email)}
+
+
+@auth_bp.route("/2fa/enable", methods=["POST"])
+@login_required
+@rate_limit("2fa-enable", 10)
+def twofa_enable():
+    pending = twofa.decrypt(g.user.get("totp_pending_enc", ""))
+    if not pending:
+        return {"error": "Start the setup first"}, 400
+    if twofa.too_many_failures(g.user):
+        return {"error": "Too many wrong codes. Try again in 15 minutes."}, 429
+    step = twofa.matching_step(pending, (request.get_json(silent=True) or {}).get("code"))
+    if step is None:
+        twofa.record_failure(g.user)
+        return {"error": "That code is not right. Check the time on your phone and try the newest code."}, 400
+
+    codes = twofa.new_recovery_codes()
+    users_collection.update_one({"_id": g.user["_id"]}, {
+        "$set": {"totp_secret_enc": twofa.encrypt(pending), "totp_enabled": True, "totp_last_step": step},
+        "$unset": {"totp_pending_enc": ""}})
+    twofa.store_recovery_codes(g.user["_id"], codes)
+    return {"message": "Two-factor login is on", "recovery_codes": codes, "token": _end_other_sessions(g.user["_id"])}
+
+
+@auth_bp.route("/2fa/disable", methods=["POST"])
+@login_required
+@rate_limit("2fa-disable", 5)
+def twofa_disable():
+    denied = _needs_password_and_code()
+    if denied:
+        return denied
+    users_collection.update_one({"_id": g.user["_id"]}, {"$set": {"totp_enabled": False}, "$unset": _TWOFA_FIELDS})
+    return {"message": "Two-factor login is off", "token": _end_other_sessions(g.user["_id"])}
+
+
+@auth_bp.route("/2fa/recovery-codes", methods=["POST"])
+@login_required
+@rate_limit("2fa-codes", 5)
+def twofa_new_recovery_codes():
+    denied = _needs_password_and_code()
+    if denied:
+        return denied
+    codes = twofa.new_recovery_codes()
+    twofa.store_recovery_codes(g.user["_id"], codes)          # the old codes stop working
+    return {"recovery_codes": codes}

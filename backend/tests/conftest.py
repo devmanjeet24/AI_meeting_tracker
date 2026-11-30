@@ -28,7 +28,7 @@ from utils.jwt_handler import generate_token
 COLLECTIONS = [
     dbm.users_collection, dbm.workspaces_collection, dbm.memberships_collection,
     dbm.invites_collection, dbm.meetings_collection, dbm.actions_collection,
-    dbm.activity_collection, dbm.notifications_collection, dbm.comments_collection, dbm.password_resets_collection,
+    dbm.activity_collection, dbm.notifications_collection, dbm.comments_collection, dbm.password_resets_collection, dbm.email_verifications_collection, dbm.login_challenges_collection, dbm.twofa_failures_collection,
 ]
 
 FAKE_AI = {

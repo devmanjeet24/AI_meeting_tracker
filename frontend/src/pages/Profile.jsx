@@ -8,6 +8,7 @@ import { useToast } from "../components/fx/Toast"
 import useUser from "../hooks/useUser"
 import { btnPrimary, btnSecondary, btnDanger, labelCls, errorBox, errorMessage } from "../lib/ui"
 import { ROLE_LABEL } from "../lib/roles"
+import TwoFactorCard from "../components/TwoFactorCard"
 
 export default function Profile() {
 
@@ -145,7 +146,9 @@ export default function Profile() {
           <button onClick={logout} className={btnSecondary}><LogOut size={15} /> Sign out</button>
         </div>
 
-        <div className="glass rise space-y-4 p-6 md:col-span-2" style={{ "--i": 3 }}>
+        <TwoFactorCard />
+
+        <div className="glass rise space-y-4 p-6 md:col-span-2" style={{ "--i": 4 }}>
           <h2 className="font-display text-xl text-emerald-50">Your data</h2>
           <p className="text-sm text-emerald-100/50">Download a copy of your profile, your tasks, comments and notifications, or delete your account for good.</p>
           <div className="flex flex-wrap gap-3">
