@@ -13,7 +13,8 @@ stats_bp = Blueprint("stats", __name__)
 @require_perm("stats.view")
 def overview():
 
-    meetings = list(meetings_collection.find(meeting_scope()))
+    # scheduled / cancelled meetings have no outcome yet, so they are not counted
+    meetings = list(meetings_collection.find({"$and": [meeting_scope(), {"status": {"$nin": ["scheduled", "cancelled"]}}]}))
     actions = list(actions_collection.find(action_scope()))
 
     by_status = Counter(a.get("status", "Pending") for a in actions)

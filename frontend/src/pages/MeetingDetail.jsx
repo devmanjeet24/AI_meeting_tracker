@@ -14,6 +14,9 @@ import { badgeCls, btnDanger, btnPrimary, btnSecondary, errorBox, errorMessage, 
 import useUser from "../hooks/useUser"
 import { isManagerUp } from "../lib/roles"
 import AttendeePicker from "../components/AttendeePicker"
+import JoinButton from "../components/JoinButton"
+import { fmtWhen, toLocalInput, localTimezone, endOf } from "../lib/time"
+import { CalendarClock, CalendarPlus, Ban, Link2 } from "lucide-react"
 import { sentimentTone } from "../components/MeetingCard"
 import { formatDate } from "../utils/helpers"
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog"
@@ -52,6 +55,9 @@ export default function MeetingDetail() {
 
   const [tagInput, setTagInput] = useState("")
   const [newTask, setNewTask] = useState("")
+  const [resched, setResched] = useState(null)
+  const [confirmCancel, setConfirmCancel] = useState(false)
+  const [postNotes, setPostNotes] = useState("")
 
   const load = useCallback(async () => {
     try {
@@ -93,6 +99,46 @@ export default function MeetingDetail() {
   }
 
   const removeTag = (t) => patch({ tags: m.tags.filter(x => x !== t) })
+
+  const saveReschedule = async (e) => {
+    e.preventDefault()
+    const changes = {
+      scheduled_at: new Date(resched.when).toISOString(),
+      duration_min: Number(resched.duration),
+      meet_link: resched.link.trim(),
+      timezone: localTimezone(),
+    }
+    if (await patch(changes, "Meeting updated. Attendees were notified.")) setResched(null)
+  }
+
+  const cancelMeeting = async () => {
+    try {
+      await API.post(`/meetings/${id}/cancel`)
+      toast("Meeting cancelled. Attendees were notified.")
+      setConfirmCancel(false); await load()
+    } catch (err) { toast(errorMessage(err, "Could not cancel."), "error"); setConfirmCancel(false) }
+  }
+
+  const downloadIcs = async () => {
+    try {
+      const res = await API.get(`/meetings/${id}/ics`, { responseType: "blob" })
+      const url = URL.createObjectURL(res.data)
+      const a = document.createElement("a")
+      a.href = url; a.download = `${(m.title || "meeting").replace(/[^\w-]+/g, "_")}.ics`; a.click()
+      URL.revokeObjectURL(url)
+    } catch (err) { toast(errorMessage(err, "Could not download the calendar file."), "error") }
+  }
+
+  const submitNotes = async (e) => {
+    e.preventDefault()
+    if (!postNotes.trim()) return
+    setBusy(true)
+    try {
+      await API.post(`/meetings/${id}/notes`, { notes: postNotes })
+      toast("Notes analysed"); setPostNotes(""); await load()
+    } catch (err) { toast(errorMessage(err, "Could not analyse the notes."), "error") }
+    finally { setBusy(false) }
+  }
 
   const regenerate = async () => {
     setBusy(true)
@@ -236,6 +282,44 @@ export default function MeetingDetail() {
 
       </div>
 
+      {(m.status === "scheduled" || m.status === "cancelled") && (
+        <section className="glass mb-6 p-5" aria-label="Schedule">
+          <div className="flex flex-col gap-4 lg:flex-row lg:items-center">
+            <div className="min-w-0 flex-1">
+              <p className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-emerald-300"><CalendarClock size={14} />
+                {m.status === "cancelled" ? "Cancelled" : "Upcoming meeting"}</p>
+              <p className={`mt-1 text-lg font-semibold ${m.status === "cancelled" ? "text-emerald-100/40 line-through" : "text-emerald-50"}`}>{fmtWhen(m.scheduled_at)} <span className="text-sm font-normal text-emerald-100/50">· {m.duration_min || 30} min · ends {endOf(m).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" })}</span></p>
+              {m.agenda && <p className="mt-2 whitespace-pre-line text-sm text-emerald-100/65">{m.agenda}</p>}
+              {m.meet_link && <p className="mt-2 flex items-center gap-1.5 truncate text-xs text-emerald-100/45"><Link2 size={12} />{m.meet_link}</p>}
+            </div>
+            <div className="flex flex-wrap gap-2">
+              {m.status === "scheduled" && <JoinButton meeting={m} />}
+              <button onClick={downloadIcs} className={btnSecondary}><CalendarPlus size={15} /> Add to calendar</button>
+              {manage && m.status === "scheduled" && (
+                <>
+                  <button onClick={() => setResched({ when: toLocalInput(m.scheduled_at), duration: m.duration_min || 30, link: m.meet_link || "" })} className={btnSecondary}>Reschedule</button>
+                  <button onClick={() => setConfirmCancel(true)} className={`${btnSecondary} hover:!border-red-400/30 hover:!bg-red-500/10 hover:text-red-300`}><Ban size={15} /> Cancel</button>
+                </>
+              )}
+            </div>
+          </div>
+
+          {resched && (
+            <form onSubmit={saveReschedule} className="mt-5 grid gap-3 border-t border-white/[0.07] pt-5 sm:grid-cols-[1fr_9rem_1fr_auto]">
+              <Field type="datetime-local" aria-label="New date and time" min={toLocalInput(new Date())} value={resched.when} onChange={(e) => setResched({ ...resched, when: e.target.value })} />
+              <Field as="select" aria-label="Duration" value={resched.duration} onChange={(e) => setResched({ ...resched, duration: e.target.value })}>
+                {[15, 30, 45, 60, 90, 120].map(d => <option key={d} value={d}>{d} min</option>)}
+              </Field>
+              <Field type="url" aria-label="Meeting link" placeholder="https://meet.google.com/..." value={resched.link} onChange={(e) => setResched({ ...resched, link: e.target.value })} />
+              <div className="flex gap-2">
+                <button className={btnPrimary}>Save</button>
+                <button type="button" onClick={() => setResched(null)} className={btnSecondary}>Close</button>
+              </div>
+            </form>
+          )}
+        </section>
+      )}
+
       {/* tabs */}
       <div className="mb-6 flex gap-1 overflow-x-auto rounded-2xl border border-white/10 bg-black/20 p-1.5">
         {TABS.map(({ id: t, label, icon: Icon }) => (
@@ -249,7 +333,20 @@ export default function MeetingDetail() {
 
       <div key={tab} className="page-in">
 
-        {tab === "summary" && (
+        {tab === "summary" && m.status === "scheduled" && (
+          <div className="glass p-6">
+            <h2 className="mb-1 text-xs font-semibold uppercase tracking-wider text-emerald-300">After the meeting</h2>
+            {manage ? (
+              <form onSubmit={submitNotes} className="space-y-4">
+                <p className="text-sm text-emerald-100/55">Paste the notes here and the AI will write the summary, decisions and action items. The meeting then moves to your history.</p>
+                <Field as="textarea" rows={8} value={postNotes} onChange={(e) => setPostNotes(e.target.value)} placeholder="Paste or type the meeting notes..." aria-label="Meeting notes" />
+                <button className={btnPrimary} disabled={busy || !postNotes.trim()}>{busy ? "Analysing..." : "Analyse notes"}</button>
+              </form>
+            ) : <p className="text-sm text-emerald-100/55">A manager will add the notes after the meeting. You will see the summary here.</p>}
+          </div>
+        )}
+
+        {tab === "summary" && m.status !== "scheduled" && (
           <div className="grid gap-4 lg:grid-cols-3">
 
             <div className="glass p-6 lg:col-span-2">
@@ -363,6 +460,19 @@ export default function MeetingDetail() {
           <DialogFooter>
             <button onClick={() => setConfirmDel(false)} className={btnSecondary}>Cancel</button>
             <button onClick={remove} className={btnDanger}>Delete</button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      <Dialog open={confirmCancel} onOpenChange={setConfirmCancel}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>Cancel this meeting?</DialogTitle>
+            <DialogDescription>Attendees are notified and get a cancellation for their calendar. You cannot undo this.</DialogDescription>
+          </DialogHeader>
+          <DialogFooter>
+            <button onClick={() => setConfirmCancel(false)} className={btnSecondary}>Keep meeting</button>
+            <button onClick={cancelMeeting} className={btnDanger}>Cancel meeting</button>
           </DialogFooter>
         </DialogContent>
       </Dialog>

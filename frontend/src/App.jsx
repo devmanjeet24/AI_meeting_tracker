@@ -11,6 +11,8 @@ import Profile from "./pages/Profile"
 import Team from "./pages/Team"
 import MyTasks from "./pages/MyTasks"
 import Activity from "./pages/Activity"
+import Calendar from "./pages/Calendar"
+import ScheduleMeeting from "./pages/ScheduleMeeting"
 
 export default function App(){
 
@@ -61,6 +63,10 @@ export default function App(){
 />
 
         <Route path="/meetings/:id" element={<ProtectedRoute><MeetingDetail/></ProtectedRoute>} />
+
+        <Route path="/calendar" element={<ProtectedRoute><Calendar/></ProtectedRoute>} />
+
+        <Route path="/schedule" element={<ProtectedRoute><ScheduleMeeting/></ProtectedRoute>} />
 
         <Route path="/my-tasks" element={<ProtectedRoute><MyTasks/></ProtectedRoute>} />
 

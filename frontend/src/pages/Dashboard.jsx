@@ -10,6 +10,8 @@ import EmptyState from "../components/EmptyState"
 import CountUp from "../components/fx/CountUp"
 import { BarChart, Donut } from "../components/Charts"
 import useUser from "../hooks/useUser"
+import JoinButton from "../components/JoinButton"
+import { fmtWhen } from "../lib/time"
 import { btnPrimary, errorBox } from "../lib/ui"
 
 function Stat({ label, value, icon: Icon, tone, i, suffix }) {
@@ -44,6 +46,7 @@ export default function Dashboard(){
   const [meetings, setMeetings] = useState([])
   const [actions, setActions] = useState([])
   const [stats, setStats] = useState(null)
+  const [next, setNext] = useState([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState("")
 
@@ -51,7 +54,11 @@ export default function Dashboard(){
 
     try {
 
-      const [m, a, s] = await Promise.all([API.get("/meetings"), API.get("/actions"), API.get("/stats/overview")])
+      const [m, a, s, u] = await Promise.all([
+        API.get("/meetings"), API.get("/actions"), API.get("/stats/overview"),
+        API.get("/meetings/upcoming").catch(() => ({ data: [] })),
+      ])
+      setNext(u.data)
 
       setMeetings(m.data)
       setActions(a.data)
@@ -159,6 +166,26 @@ export default function Dashboard(){
                 </div>
               )}
             </>
+          )}
+
+          {next.length > 0 && (
+            <section className="mb-10">
+              <div className="mb-4 flex items-center justify-between">
+                <h2 className="font-display text-2xl text-emerald-50">Up next</h2>
+                <Link to="/calendar" className="text-sm font-medium text-emerald-300 hover:underline">Calendar</Link>
+              </div>
+              <ul className="space-y-3">
+                {next.slice(0, 3).map(m => (
+                  <li key={m._id} className="glass flex flex-col gap-3 p-4 sm:flex-row sm:items-center">
+                    <div className="min-w-0 flex-1">
+                      <Link to={`/meetings/${m._id}`} className="text-sm font-semibold text-emerald-50 hover:text-emerald-200">{m.title}</Link>
+                      <p className="mt-1 text-xs text-emerald-100/55">{fmtWhen(m.scheduled_at)} · {m.duration_min || 30} min</p>
+                    </div>
+                    <JoinButton meeting={m} />
+                  </li>
+                ))}
+              </ul>
+            </section>
           )}
 
           <section>

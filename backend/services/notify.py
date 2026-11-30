@@ -14,7 +14,7 @@ def _user(user_id):
         return None
 
 
-def notify(user_id, ntype, title, body="", link="/my-tasks", email=True, workspace_id=None, actor_id=None):
+def notify(user_id, ntype, title, body="", link="/my-tasks", email=True, workspace_id=None, actor_id=None, attachments=()):
     """In-app notification + optional email. Skips the person who caused the event.
     Must never break the request that triggered it."""
     try:
@@ -38,11 +38,12 @@ def notify(user_id, ntype, title, body="", link="/my-tasks", email=True, workspa
                     f"[AI Meeting Tracker] {title}",
                     f"{title}\n\n{body}\n\nOpen: {Config.FRONTEND_URL}{link}\n\n"
                     "You can turn these emails off on your Profile page.",
+                    attachments=attachments,
                 )
     except Exception as e:
         print("notify failed:", type(e).__name__, e)
 
 
-def notify_here(user_id, ntype, title, body="", link="/my-tasks", email=True):
+def notify_here(user_id, ntype, title, body="", link="/my-tasks", email=True, attachments=()):
     """Same, inside a request: workspace and actor come from flask.g."""
-    notify(user_id, ntype, title, body, link, email, workspace_id=g.workspace_id, actor_id=g.user_id)
+    notify(user_id, ntype, title, body, link, email, workspace_id=g.workspace_id, actor_id=g.user_id, attachments=attachments)

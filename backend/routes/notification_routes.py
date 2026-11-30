@@ -4,10 +4,12 @@ from bson.objectid import ObjectId
 from bson.errors import InvalidId
 from flask import Blueprint, jsonify, request, g
 from config import Config
-from database.db import notifications_collection, activity_collection, actions_collection
+from database.db import notifications_collection, activity_collection, actions_collection, meetings_collection
 from middleware.auth_middleware import login_required, require_perm
 from services.notify import notify
 from utils.dates import parse_deadline
+from utils.timeutil import parse_when, iso, fmt_when
+from datetime import datetime, timezone, timedelta
 
 notifications_bp = Blueprint("notifications", __name__)
 activity_bp = Blueprint("activity", __name__)
@@ -74,7 +76,7 @@ def send_reminders():
         return {"error": "Unauthorized"}, 401
 
     today = date.today()
-    sent = {"due_soon": 0, "overdue": 0}
+    sent = {"due_soon": 0, "overdue": 0, "meeting_soon": 0}
 
     # each (task, deadline) gets at most one "due soon" and one "overdue" reminder
     for a in actions_collection.find({"status": {"$ne": "Done"}, "assignee_id": {"$ne": None}}):
@@ -92,5 +94,20 @@ def send_reminders():
         notify(a["assignee_id"], kind, title, f"{a.get('task')}\nDeadline: {key}",
                workspace_id=a.get("workspace_id"))
         sent[kind] += 1
+
+    # meetings that start within the next hour (once per meeting)
+    now = datetime.now(timezone.utc)
+    soon = meetings_collection.find({
+        "status": "scheduled", "reminded_start": {"$ne": True},
+        "scheduled_at": {"$gte": iso(now), "$lte": iso(now + timedelta(hours=1))},
+    })
+    for m in soon:
+        meetings_collection.update_one({"_id": m["_id"]}, {"$set": {"reminded_start": True}})
+        body = f"{m.get('title')}\n{fmt_when(m['scheduled_at'], m.get('timezone', 'UTC'))}"
+        if m.get("meet_link"):
+            body += f"\nJoin: {m['meet_link']}"
+        for uid in {m.get("organizer_id"), *(m.get("attendee_ids") or [])}:
+            notify(uid, "meeting_soon", "Meeting starting soon", body, link=f"/meetings/{m['_id']}", workspace_id=m.get("workspace_id"))
+        sent["meeting_soon"] += 1
 
     return sent

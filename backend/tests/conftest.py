@@ -7,6 +7,10 @@ os.environ["GROQ_API_KEY"] = "test-key"
 os.environ["JWT_SECRET"] = "test-secret-test-secret-test-secret"
 os.environ["RATE_LIMIT_ENABLED"] = "0"
 os.environ["FRONTEND_URL"] = "http://localhost:5173"
+# SAFETY: tests must never use the real email credentials from backend/.env.
+# (load_dotenv does not override variables that are already set, even to "".)
+for _k in ("SMTP_USER", "SMTP_APP_PASSWORD", "BREVO_API_KEY", "MAIL_FROM", "CRON_SECRET"):
+    os.environ[_k] = ""
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(__file__)))
 
@@ -42,6 +46,9 @@ FAKE_AI = {
 
 @pytest.fixture(autouse=True)
 def clean(monkeypatch):
+    # second safety net: even if email got enabled, nothing can leave the process
+    from services import mailer
+    monkeypatch.setattr(mailer, "_deliver", lambda *a, **k: (_ for _ in ()).throw(AssertionError("a test tried to send a real email")))
     for c in COLLECTIONS:
         c.delete_many({})
     ratelimit.reset()

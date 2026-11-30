@@ -207,8 +207,8 @@ def test_reminders_sent_once_per_deadline(client, team, monkeypatch):
     _task(team, assignee="member", deadline=far)                      # too far: no reminder
     _task(team, assignee="member", deadline=yesterday, status="Done")  # done: no reminder
     _task(team, deadline=yesterday)                                    # unassigned: nobody to remind
-    assert client.post("/jobs/reminders", headers=H).get_json() == {"due_soon": 1, "overdue": 1}
-    assert client.post("/jobs/reminders", headers=H).get_json() == {"due_soon": 0, "overdue": 0}  # no spam
+    assert client.post("/jobs/reminders", headers=H).get_json() == {"due_soon": 1, "overdue": 1, "meeting_soon": 0}
+    assert client.post("/jobs/reminders", headers=H).get_json() == {"due_soon": 0, "overdue": 0, "meeting_soon": 0}  # no spam
     # moving the deadline makes the task eligible again
     actions_collection.update_one({"_id": __import__("bson").ObjectId(due)}, {"$set": {"deadline": date.today().isoformat()}})
     assert client.post("/jobs/reminders", headers=H).get_json()["due_soon"] == 1

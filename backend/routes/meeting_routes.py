@@ -1,5 +1,6 @@
 import re
-from datetime import datetime, timezone
+from datetime import datetime, timezone, timedelta
+from urllib.parse import urlparse
 from flask import Blueprint, request, jsonify, g, Response
 from database.db import meetings_collection, actions_collection, users_collection
 from services.ai_service import process_meeting_notes, ask_about_meeting
@@ -9,12 +10,16 @@ from services.notify import notify_here
 from middleware.auth_middleware import require_perm
 from utils.access import meeting_scope
 from utils.ratelimit import rate_limit
+from utils import ics as icsutil
+from utils.timeutil import parse_when, fmt_when, iso, end_of, TZ_RE
 from bson.objectid import ObjectId
 from bson.errors import InvalidId
 
 meeting_bp = Blueprint("meeting", __name__)
 
-EDITABLE = {"title", "type", "participants", "tags", "pinned", "notes", "summary", "decisions", "attendee_ids"}
+EDITABLE = {"title", "type", "participants", "tags", "pinned", "notes", "summary", "decisions", "attendee_ids",
+            "scheduled_at", "timezone", "duration_min", "meet_link", "agenda"}
+SCHEDULE_FIELDS = {"scheduled_at", "timezone", "duration_min"}
 
 
 def _now():
@@ -258,14 +263,33 @@ def update_meeting(meeting_id):
         return {"error": "Invalid id"}, 400
 
     existing = meetings_collection.find_one({**meeting_scope(), "_id": oid})
-    result = meetings_collection.update_one({**meeting_scope(), "_id": oid}, {"$set": changes})
-
-    if result.matched_count == 0:
+    if not existing:
         return {"error": "Meeting not found"}, 404
 
-    if "attendee_ids" in changes and existing:
+    scheduled = existing.get("status") == "scheduled"
+    if (SCHEDULE_FIELDS & set(changes)) and not scheduled:
+        return {"error": "Only an upcoming meeting can be rescheduled"}, 400
+
+    err = _clean_schedule(changes, existing)
+    if err:
+        return {"error": err}, 400
+
+    relevant = {"scheduled_at", "duration_min", "meet_link", "title", "agenda"}
+    time_changed = scheduled and any(k in changes and changes[k] != existing.get(k) for k in relevant)
+    if time_changed:
+        changes["ics_sequence"] = int(existing.get("ics_sequence") or 0) + 1
+
+    meetings_collection.update_one({**meeting_scope(), "_id": oid}, {"$set": changes})
+
+    if "attendee_ids" in changes:
         added = [u for u in changes["attendee_ids"] if u not in (existing.get("attendee_ids") or [])]
         _notify_attendees(added, meeting_id, existing.get("title"))
+
+    if time_changed:
+        updated = {**existing, **changes}
+        old = set(existing.get("attendee_ids") or [])
+        _send_invites(updated, "meeting_updated", "Meeting updated", "REQUEST",
+                      only=[u for u in (updated.get("attendee_ids") or []) if u in old])
 
     return {"message": "updated"}
 
@@ -278,6 +302,9 @@ def regenerate(meeting_id):
     meeting = _get_visible(meeting_id)
     if not meeting:
         return {"error": "Meeting not found"}, 404
+
+    if not (meeting.get("notes") or "").strip():
+        return {"error": "This meeting has no notes yet. Add notes first."}, 400
 
     ai_result = process_meeting_notes(meeting.get("notes", ""))
     if ai_result is None:
@@ -303,6 +330,9 @@ def ask(meeting_id):
     meeting = _get_visible(meeting_id)
     if not meeting:
         return {"error": "Meeting not found"}, 404
+
+    if not (meeting.get("notes") or "").strip():
+        return {"error": "This meeting has no notes yet, so there is nothing to ask about."}, 400
 
     data = request.get_json(silent=True) or {}
     question = (data.get("question") or "").strip()
@@ -378,3 +408,221 @@ def delete_meeting(meeting_id):
     activity.log("deleted", "meeting", meeting_id, label=(existing or {}).get("title"))
 
     return jsonify({"message": "Meeting deleted successfully"})
+
+
+# ---------------------------------------------------------------------------
+# Scheduling (Phase 4): a meeting can exist BEFORE it happens.
+# status: "scheduled" -> "completed" (after notes + AI) or "cancelled".
+# Meetings created before this phase have no status and count as completed.
+# ---------------------------------------------------------------------------
+
+def _valid_link(value):
+    if value in (None, ""):
+        return True
+    if not isinstance(value, str) or len(value) > 500 or re.search(r"\s", value):
+        return False
+    u = urlparse(value)
+    return u.scheme in ("http", "https") and bool(u.netloc)   # blocks javascript:, data:, file: ...
+
+
+def _clean_schedule(changes, existing=None):
+    """Validate/normalise schedule fields in-place. Returns an error string or None."""
+    if "scheduled_at" in changes:
+        dt = parse_when(changes["scheduled_at"])
+        if not dt:
+            return "scheduled_at must be a date-time with a timezone offset, e.g. 2026-12-01T15:00:00+05:30"
+        now = datetime.now(timezone.utc)
+        unchanged = existing and existing.get("scheduled_at") == iso(dt)
+        if not unchanged and dt < now - timedelta(minutes=5):
+            return "The meeting time is in the past"
+        if dt > now + timedelta(days=730):
+            return "The meeting time is too far in the future"
+        changes["scheduled_at"] = iso(dt)
+
+    if "duration_min" in changes:
+        try:
+            d = int(changes["duration_min"])
+        except (TypeError, ValueError):
+            return "duration_min must be a number"
+        if not 5 <= d <= 480:
+            return "Duration must be between 5 and 480 minutes"
+        changes["duration_min"] = d
+
+    if "timezone" in changes:
+        if not isinstance(changes["timezone"], str) or not TZ_RE.match(changes["timezone"]):
+            return "Invalid timezone"
+
+    if "meet_link" in changes:
+        link = (changes["meet_link"] or "").strip() if isinstance(changes["meet_link"], str) else changes["meet_link"]
+        if not _valid_link(link):
+            return "Meeting link must be a valid http(s) URL"
+        changes["meet_link"] = link or ""
+
+    if "agenda" in changes:
+        agenda = str(changes["agenda"] or "").strip()
+        if len(agenda) > 2000:
+            return "Agenda is too long (max 2000 characters)"
+        changes["agenda"] = agenda
+    return None
+
+
+def _people(meeting):
+    """(organizer, attendees) as [{name, email}] for the calendar file."""
+    members = {m["user_id"]: m for m in workspace_members(g.workspace_id)}
+    org = members.get(meeting.get("organizer_id"))
+    atts = [members[u] for u in (meeting.get("attendee_ids") or []) if u in members]
+    return org, atts
+
+
+def _send_invites(meeting, ntype, title, method, only=None):
+    """Notify (in-app + email with an .ics attached) every attendee except the person acting."""
+    org, atts = _people(meeting)
+    data = icsutil.build_ics(meeting, org, atts, method)
+    when = fmt_when(meeting["scheduled_at"], meeting.get("timezone", "UTC"))
+    link = meeting.get("meet_link") or ""
+    body = f"{meeting.get('title') or 'Meeting'}\n{when}" + (f"\nJoin: {link}" if link else "")
+    attach = [{"filename": "invite.ics", "content": data, "mimetype": "text/calendar",
+               "params": {"method": method, "charset": "utf-8"}}]
+    for uid in (only if only is not None else (meeting.get("attendee_ids") or [])):
+        notify_here(uid, ntype, f"{title}: {meeting.get('title') or 'Meeting'}", body,
+                    link=f"/meetings/{meeting['_id']}", attachments=attach)
+
+
+@meeting_bp.route("/schedule", methods=["POST"])
+@require_perm("meeting.create")
+def schedule_meeting():
+
+    data = request.get_json(silent=True) or {}
+    title = (data.get("title") or "").strip()
+    if not title:
+        return {"error": "title is required"}, 400
+    if "scheduled_at" not in data:
+        return {"error": "scheduled_at is required"}, 400
+
+    fields = {k: data[k] for k in ("scheduled_at", "timezone", "duration_min", "meet_link", "agenda") if k in data}
+    err = _clean_schedule(fields)
+    if err:
+        return {"error": err}, 400
+
+    attendees, err = _clean_attendees(data.get("attendee_ids"))
+    if err:
+        return {"error": err}, 400
+
+    meeting = _new_meeting_doc({**data, "title": title, "notes": ""}, attendees, {
+        "status": "scheduled",
+        "scheduled_at": fields["scheduled_at"],
+        "timezone": fields.get("timezone", "UTC"),
+        "duration_min": fields.get("duration_min", 30),
+        "meet_link": fields.get("meet_link", ""),
+        "agenda": fields.get("agenda", ""),
+        "ics_sequence": 0,
+    })
+    result = meetings_collection.insert_one(meeting)
+    meeting["_id"] = str(result.inserted_id)
+
+    activity.log("scheduled", "meeting", meeting["_id"], after={"title": title, "at": meeting["scheduled_at"]}, label=title)
+    _send_invites(meeting, "meeting_scheduled", "Meeting scheduled", "REQUEST")
+
+    return jsonify(meeting), 201
+
+
+@meeting_bp.route("/<meeting_id>/cancel", methods=["POST"])
+@require_perm("meeting.edit")
+def cancel_meeting(meeting_id):
+
+    meeting = _get_visible(meeting_id)
+    if not meeting:
+        return {"error": "Meeting not found"}, 404
+    if meeting.get("status") != "scheduled":
+        return {"error": "Only an upcoming meeting can be cancelled"}, 400
+
+    changes = {"status": "cancelled", "cancelled_at": _now(),
+               "ics_sequence": int(meeting.get("ics_sequence") or 0) + 1}
+    meetings_collection.update_one({"_id": meeting["_id"]}, {"$set": changes})
+
+    meeting = {**meeting, **changes}
+    activity.log("cancelled", "meeting", meeting_id, label=meeting.get("title"))
+    _send_invites(meeting, "meeting_cancelled", "Meeting cancelled", "CANCEL")
+
+    return {"message": "cancelled"}
+
+
+@meeting_bp.route("/<meeting_id>/notes", methods=["POST"])
+@require_perm("meeting.edit")
+@rate_limit("ai", 20, per_user=True)
+def add_notes(meeting_id):
+    """After the meeting: add notes, run the AI, and mark it completed."""
+
+    meeting = _get_visible(meeting_id)
+    if not meeting:
+        return {"error": "Meeting not found"}, 404
+    if meeting.get("status") != "scheduled":
+        return {"error": "Notes can only be added to an upcoming meeting. Use Regenerate on finished ones."}, 400
+
+    notes = ((request.get_json(silent=True) or {}).get("notes") or "").strip()
+    if not notes:
+        return {"error": "notes are required"}, 400
+
+    ai_result = process_meeting_notes(notes)
+    if ai_result is None:
+        return {"error": "AI processing failed, please try again"}, 502
+
+    meetings_collection.update_one({"_id": meeting["_id"]}, {"$set": {
+        "notes": notes,
+        "status": "completed",
+        "completed_at": _now(),
+        "summary": ai_result.get("summary"),
+        "decisions": ai_result.get("decisions", []),
+        "topics": ai_result.get("topics", []),
+        "sentiment": ai_result.get("sentiment"),
+        "risks": ai_result.get("risks", []),
+        "follow_up_email": ai_result.get("follow_up_email"),
+    }})
+
+    _save_actions(ai_result.get("action_items"), meeting_id)
+    activity.log("completed", "meeting", meeting_id, label=meeting.get("title"))
+
+    return {"meeting_id": meeting_id, "summary": ai_result.get("summary"),
+            "decisions": ai_result.get("decisions"), "action_items": ai_result.get("action_items")}
+
+
+@meeting_bp.route("/upcoming", methods=["GET"])
+@require_perm("meeting.read")
+def upcoming_meetings():
+    """Scheduled meetings that have not ended yet, soonest first (Members: only their own)."""
+    horizon = iso(datetime.now(timezone.utc) - timedelta(hours=8))
+    docs = meetings_collection.find(
+        {**meeting_scope(), "status": "scheduled", "scheduled_at": {"$gte": horizon}}
+    ).sort("scheduled_at", 1).limit(100)
+    now = datetime.now(timezone.utc)
+    out = [m for m in docs if (end_of(m) or now) >= now]
+    return jsonify([_serialize(m) for m in out[:50]])
+
+
+@meeting_bp.route("/calendar", methods=["GET"])
+@require_perm("meeting.read")
+def calendar_meetings():
+    """Meetings with a time inside [from, to] for the month grid."""
+    start, end = parse_when(request.args.get("from")), parse_when(request.args.get("to"))
+    if not start or not end or end < start or (end - start) > timedelta(days=62):
+        return {"error": "from and to are required (ISO times with offset, at most 62 days apart)"}, 400
+    docs = meetings_collection.find(
+        {"$and": [meeting_scope(), {"scheduled_at": {"$gte": iso(start), "$lte": iso(end)}}]}
+    ).sort("scheduled_at", 1).limit(300)
+    return jsonify([_serialize(m) for m in docs])
+
+
+@meeting_bp.route("/<meeting_id>/ics", methods=["GET"])
+@require_perm("meeting.read")
+def download_ics(meeting_id):
+
+    meeting = _get_visible(meeting_id)
+    if not meeting:
+        return {"error": "Meeting not found"}, 404
+    if not meeting.get("scheduled_at"):
+        return {"error": "This meeting has no scheduled time"}, 400
+
+    data = icsutil.build_ics(_serialize(dict(meeting)), method="PUBLISH")
+    safe = re.sub(r"[^A-Za-z0-9_-]+", "_", meeting.get("title") or "meeting")[:50]
+    return Response(data, mimetype="text/calendar",
+                    headers={"Content-Disposition": f'attachment; filename="{safe}.ics"'})

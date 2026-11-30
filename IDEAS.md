@@ -226,7 +226,7 @@ Extra meeting ideas:
 | 1 | ✅ **BUILT.** Same login error for unknown user/wrong password, rate limiting (login, register, invites, AI), CORS no longer `*`, `Bearer` token accepted, DB indexes, pytest harness (62 tests, in-memory DB) | Cheap, and RBAC needs tests |
 | 2 | ✅ **BUILT.** Workspaces, memberships (one per user), roles, central permission layer (`utils/rbac.py`, `require_perm`), row-level scopes (`utils/access.py`), idempotent migration, invite-by-link (copy link, no email yet), Team page, `assignee_id` on tasks, `attendee_ids` on meetings, activity log (written, no UI yet) | Foundation; everything else depends on it |
 | 3 | ✅ **BUILT** (on top of Phase 2). Emails via Gmail SMTP (local) or Brevo HTTP API (for Render free, which blocks SMTP ports 25/465/587), in-app notification bell (polls every 60s), **My Tasks** page, Activity page (manager+), reminder endpoint `POST /jobs/reminders` for a free external cron, email on/off preference | Delivers your request #1 |
-| 4 | Meeting scheduling, calendar view, paste-link + `.ics`, **Join** button, reminders | Delivers your request #2 (no Google approval needed) |
+| 4 | ✅ **BUILT.** Schedule meetings (time, duration, pasted Meet link, agenda, attendees), Join button, `.ics` download and email attachment, Calendar page (up next + month grid), reschedule/cancel, notes + AI after the meeting, 1-hour reminder | Delivers your request #2 (no Google approval needed) |
 | 5 | Notifications (in-app + email), approval step (In Review -> Done), comments | Makes it feel like a team product |
 | 6 | Google sign-in + Google Calendar/Meet auto-link | Needs Google Cloud setup / consent screen |
 | 7 | Team analytics, weekly digest, cross-meeting AI, audio transcription | Polish and differentiation |
@@ -284,3 +284,13 @@ Effect on the phase plan in 5.7: Phase 5 no longer includes the *In Review -> Do
 - **Reminders:** `POST /jobs/reminders` with header `X-Cron-Secret: $CRON_SECRET`. One "due soon" (deadline today/tomorrow) and one "overdue" reminder per task and deadline. A free scheduler must call it (e.g. GitHub Actions `schedule` or cron-job.org, **[verify]** their free limits), because a sleeping Render free service cannot run timers.
 - **Pages:** My Tasks (Overdue / next 7 days / later / done, Start and Done buttons), Activity (manager+), bell in the header.
 - Tests: 83 passing (`python -m pytest -q`).
+
+## 5.12 Build log: Phase 4 (done)
+- **Model:** a meeting now has `status` (`scheduled` -> `completed` | `cancelled`), `scheduled_at` (stored in UTC), `timezone`, `duration_min`, `meet_link`, `agenda`, `ics_sequence`. Meetings created before this phase have no status and are treated as completed (no data migration needed). Scheduled and cancelled meetings are not counted in dashboard stats.
+- **Rules:** Manager+ schedule, reschedule, cancel and add notes. Members see only meetings they attend (calendar, upcoming, `.ics` all use the same visibility filter). Times must include a timezone offset (a naive time is rejected so it can never be read in the wrong zone); the browser sends an absolute UTC instant and every viewer sees their own local time. Meeting links must be http(s) (blocks `javascript:`/`data:`). Cannot schedule in the past; cannot reschedule a finished meeting.
+- **Calendar file (`utils/ics.py`):** RFC 5545 text with escaping (a title cannot inject calendar lines), line folding at 75 octets without cutting UTF-8 characters, stable UID, `SEQUENCE` bumped on reschedule/cancel, `METHOD:REQUEST` / `CANCEL` / `PUBLISH`. Attached to the email and downloadable.
+- **Email test:** a real invite with the `.ics` attached was sent to the owner's own Gmail (SMTP accepted it). How Gmail *renders* it (the "Add to calendar" card) was not verified by me.
+- **Reminders:** `POST /jobs/reminders` now also notifies the organiser and attendees once when a scheduled meeting starts within the next hour.
+- **Safety fix found on the way:** tests could read the real `backend/.env` (SMTP credentials) and try to send real mail. `tests/conftest.py` now blanks those variables and blocks delivery.
+- **Not built:** recurring meetings, RSVP (accept/decline), Google Calendar sync / auto-created Meet links (needs Google OAuth), members adding notes themselves.
+- Tests: 123 passing.

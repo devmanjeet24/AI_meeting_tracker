@@ -2,6 +2,7 @@ import { Link } from "react-router-dom"
 import { Users, Pin } from "lucide-react"
 import { badgeCls } from "../lib/ui"
 import { formatDate, truncate } from "../utils/helpers"
+import { fmtWhen } from "../lib/time"
 
 export const sentimentTone = {
   Positive: "bg-emerald-400/10 text-emerald-300 ring-emerald-300/25",
@@ -37,8 +38,15 @@ export default function MeetingCard({ meeting, index = 0 }) {
 
       </div>
 
+      {meeting.status === "scheduled" && (
+        <p className="mb-2"><span className={`${badgeCls} bg-sky-400/10 text-sky-300 ring-sky-300/25`}>Upcoming · {fmtWhen(meeting.scheduled_at)}</span></p>
+      )}
+      {meeting.status === "cancelled" && (
+        <p className="mb-2"><span className={`${badgeCls} bg-rose-400/10 text-rose-300 ring-rose-300/25`}>Cancelled · {fmtWhen(meeting.scheduled_at)}</span></p>
+      )}
+
       <p className="text-sm leading-relaxed text-emerald-100/60">
-        {truncate(meeting.summary || meeting.notes, 140) || "No summary available."}
+        {truncate(meeting.summary || meeting.notes || meeting.agenda, 140) || (meeting.status === "scheduled" ? "Notes will be added after the meeting." : "No summary available.")}
       </p>
 
       {meeting.tags?.length > 0 && (
