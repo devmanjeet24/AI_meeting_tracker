@@ -39,3 +39,37 @@ def end_of(meeting):
     if not start:
         return None
     return start + timedelta(minutes=int(meeting.get("duration_min") or 30))
+
+
+FREQUENCIES = ("daily", "weekly", "biweekly", "monthly")
+
+
+def _add_months(d, months):
+    import calendar
+    y, m = divmod(d.year * 12 + (d.month - 1) + months, 12)
+    return d.replace(year=y, month=m + 1, day=min(d.day, calendar.monthrange(y, m + 1)[1]))
+
+
+def occurrences(first_utc, tz, freq, count):
+    """UTC start times of a repeating meeting. Steps are taken in the meeting's LOCAL time so a
+    09:00 meeting stays at 09:00 across daylight-saving changes (a plain +7 days in UTC would not)."""
+    try:
+        from zoneinfo import ZoneInfo
+        zone = ZoneInfo(tz)
+    except Exception:
+        zone = timezone.utc
+    local0 = first_utc.astimezone(zone)
+    out = []
+    for i in range(count):
+        if freq == "daily":
+            local = local0 + timedelta(days=i)
+        elif freq == "weekly":
+            local = local0 + timedelta(weeks=i)
+        elif freq == "biweekly":
+            local = local0 + timedelta(weeks=2 * i)
+        else:
+            local = _add_months(local0, i)
+        # re-attach the zone to the same wall-clock time so the UTC offset is recomputed
+        wall = local.replace(tzinfo=None)
+        out.append(wall.replace(tzinfo=zone).astimezone(timezone.utc))
+    return out

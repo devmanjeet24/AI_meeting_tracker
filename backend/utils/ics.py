@@ -34,8 +34,7 @@ def _stamp(dt):
     return dt.astimezone(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
 
 
-def build_ics(meeting, organizer=None, attendees=(), method="REQUEST"):
-    """method: REQUEST (invite/update), CANCEL, or PUBLISH (plain download)."""
+def _vevent(meeting, organizer, attendees, method):
     start = parse_when(meeting["scheduled_at"])
     end = start + timedelta(minutes=int(meeting.get("duration_min") or 30))
     cancelled = method == "CANCEL" or meeting.get("status") == "cancelled"
@@ -46,8 +45,6 @@ def build_ics(meeting, organizer=None, attendees=(), method="REQUEST"):
         desc = (desc + "\n\n" if desc else "") + f"Join: {link}"
 
     lines = [
-        "BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//AI Meeting Tracker//EN",
-        "CALSCALE:GREGORIAN", f"METHOD:{method}",
         "BEGIN:VEVENT",
         f"UID:{meeting['_id']}@ai-meeting-tracker",
         f"DTSTAMP:{_stamp(datetime.now(timezone.utc))}",
@@ -64,5 +61,19 @@ def build_ics(meeting, organizer=None, attendees=(), method="REQUEST"):
         lines.append(f"ORGANIZER;CN={_cn(organizer['name'])}:mailto:{organizer['email']}")
         for a in attendees:
             lines.append(f"ATTENDEE;CN={_cn(a['name'])};ROLE=REQ-PARTICIPANT:mailto:{a['email']}")
-    lines += ["END:VEVENT", "END:VCALENDAR"]
+    lines.append("END:VEVENT")
+    return lines
+
+
+def build_ics_many(meetings, organizer=None, attendees=(), method="REQUEST"):
+    """One calendar file holding several events (used for a recurring series: one email, N events)."""
+    lines = ["BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//AI Meeting Tracker//EN", "CALSCALE:GREGORIAN", f"METHOD:{method}"]
+    for m in meetings:
+        lines += _vevent(m, organizer, attendees, method)
+    lines.append("END:VCALENDAR")
     return ("\r\n".join(_fold(l) for l in lines) + "\r\n").encode("utf-8")
+
+
+def build_ics(meeting, organizer=None, attendees=(), method="REQUEST"):
+    """method: REQUEST (invite/update), CANCEL, or PUBLISH (plain download)."""
+    return build_ics_many([meeting], organizer, attendees, method)

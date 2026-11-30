@@ -1,12 +1,14 @@
 import { useEffect, useMemo, useRef, useState } from "react"
 import { useNavigate } from "react-router-dom"
-import { LayoutDashboard, FilePlus2, ListTodo, History, UserCircle, CalendarCheck, Search, Users, ListChecks, ScrollText, CalendarDays, CalendarPlus } from "lucide-react"
+import { LayoutDashboard, FilePlus2, ListTodo, History, UserCircle, CalendarCheck, Search, Users, ListChecks, ScrollText, CalendarDays, CalendarPlus, Sparkles, BarChart3 } from "lucide-react"
 import API from "../api/api"
 import useUser from "../hooks/useUser"
 import { isManagerUp } from "../lib/roles"
 
 const PAGES = [
   { label: "Dashboard", to: "/dashboard", icon: LayoutDashboard },
+  { label: "Ask AI across meetings", to: "/ask", icon: Sparkles },
+  { label: "Team insights", to: "/insights", icon: BarChart3, managerOnly: true },
   { label: "Calendar", to: "/calendar", icon: CalendarDays },
   { label: "Schedule meeting", to: "/schedule", icon: CalendarPlus, managerOnly: true },
   { label: "New meeting", to: "/upload", icon: FilePlus2, managerOnly: true },

@@ -68,6 +68,8 @@ def _deliver(to, subject, body, attachments=()):
 
 def send_email(to, subject, body, on_done=None, attachments=()):
     """Queue an email. attachments: [{"filename", "content": bytes, "mimetype", "params"}]. Returns False if email is not configured. on_done(ok) is called after."""
+    if not enabled() and Config.DEV_LOG_EMAILS:
+        print(f"[DEV EMAIL] to={to}\nsubject={one_line(subject)}\n{body}\n[/DEV EMAIL]", flush=True)
     if not enabled() or not to:
         return False
 

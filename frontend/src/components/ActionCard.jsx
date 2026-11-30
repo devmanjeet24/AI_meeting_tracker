@@ -1,6 +1,8 @@
 import { useState } from "react"
 import { Link } from "react-router-dom"
-import { CalendarDays, User, Trash2, AlertTriangle } from "lucide-react"
+import { CalendarDays, User, Trash2, AlertTriangle, MessageSquare } from "lucide-react"
+import CommentsPanel from "./CommentsPanel"
+import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import API from "../api/api"
 import { useToast } from "./fx/Toast"
 import { badgeCls, priorityStyles, statusStyles, btnPrimary, errorMessage } from "../lib/ui"
@@ -17,6 +19,7 @@ export default function ActionCard({ action, refresh, index = 0, draggable = fal
   const manage = isManagerUp(user?.role)   // members: status only (the server enforces this too)
   const [deadline, setDeadline] = useState(action.deadline || "")
   const [saving, setSaving] = useState(false)
+  const [showComments, setShowComments] = useState(false)
 
   const changed = deadline !== (action.deadline || "")
 
@@ -140,6 +143,11 @@ export default function ActionCard({ action, refresh, index = 0, draggable = fal
 
       </div>
 
+      <button onClick={() => setShowComments(true)} aria-label={`Comments (${action.comment_count || 0})`}
+        className="mt-3 inline-flex items-center gap-1.5 self-start text-xs text-emerald-100/50 transition hover:text-emerald-200">
+        <MessageSquare size={13} /> {action.comment_count ? `${action.comment_count} comment${action.comment_count > 1 ? "s" : ""}` : "Comment"}
+      </button>
+
       {!compact && (
         <div className="mt-4 flex rounded-xl bg-black/25 p-1">
           {STATUSES.map((s) => (
@@ -157,6 +165,13 @@ export default function ActionCard({ action, refresh, index = 0, draggable = fal
           ))}
         </div>
       )}
+
+      <Dialog open={showComments} onOpenChange={setShowComments}>
+        <DialogContent>
+          <DialogHeader><DialogTitle className="pr-6 leading-snug">{action.task}</DialogTitle></DialogHeader>
+          <CommentsPanel objectType="action" objectId={action._id} onChange={refresh} />
+        </DialogContent>
+      </Dialog>
 
     </div>
 

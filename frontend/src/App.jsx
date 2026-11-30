@@ -13,6 +13,10 @@ import MyTasks from "./pages/MyTasks"
 import Activity from "./pages/Activity"
 import Calendar from "./pages/Calendar"
 import ScheduleMeeting from "./pages/ScheduleMeeting"
+import AskAI from "./pages/AskAI"
+import Insights from "./pages/Insights"
+import ForgotPassword from "./pages/ForgotPassword"
+import ResetPassword from "./pages/ResetPassword"
 
 export default function App(){
 
@@ -25,6 +29,10 @@ export default function App(){
         <Route path="/" element={<Auth/>}/>
 
         <Route path="/register" element={<Auth/>}/>
+
+        <Route path="/forgot" element={<ForgotPassword/>}/>
+
+        <Route path="/reset" element={<ResetPassword/>}/>
 
         <Route
         path="/dashboard"
@@ -63,6 +71,10 @@ export default function App(){
 />
 
         <Route path="/meetings/:id" element={<ProtectedRoute><MeetingDetail/></ProtectedRoute>} />
+
+        <Route path="/ask" element={<ProtectedRoute><AskAI/></ProtectedRoute>} />
+
+        <Route path="/insights" element={<ProtectedRoute><Insights/></ProtectedRoute>} />
 
         <Route path="/calendar" element={<ProtectedRoute><Calendar/></ProtectedRoute>} />
 

@@ -1,6 +1,6 @@
 import { NavLink, useNavigate } from "react-router-dom"
 import { Sidebar, SidebarContent, SidebarFooter } from "@/components/ui/sidebar"
-import { LayoutDashboard, FilePlus2, ListTodo, History, LogOut, UserCircle, Users, ListChecks, ScrollText, CalendarDays } from "lucide-react"
+import { LayoutDashboard, FilePlus2, ListTodo, History, LogOut, UserCircle, Users, ListChecks, ScrollText, CalendarDays, Sparkles, BarChart3 } from "lucide-react"
 import Logo from "./Logo"
 import useUser from "../hooks/useUser"
 import { isManagerUp, ROLE_LABEL, ROLE_STYLE } from "../lib/roles"
@@ -13,6 +13,8 @@ const links = [
   { to: "/meetings", label: "Meeting History", icon: History },
   { to: "/my-tasks", label: "My Tasks", icon: ListChecks },
   { to: "/actions", label: "Action Items", icon: ListTodo },
+  { to: "/ask", label: "Ask AI", icon: Sparkles },
+  { to: "/insights", label: "Insights", icon: BarChart3, managerOnly: true },
   { to: "/team", label: "Team", icon: Users },
   { to: "/activity", label: "Activity", icon: ScrollText, managerOnly: true },
   { to: "/profile", label: "Profile", icon: UserCircle },

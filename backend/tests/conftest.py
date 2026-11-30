@@ -18,6 +18,7 @@ import bcrypt
 import pytest
 
 import app as app_module
+app_module._startup["done"] = True   # tests run migration/index tasks explicitly where they matter
 from database import db as dbm
 from routes import meeting_routes
 from services.workspace_service import create_personal_workspace, add_member
@@ -27,7 +28,7 @@ from utils.jwt_handler import generate_token
 COLLECTIONS = [
     dbm.users_collection, dbm.workspaces_collection, dbm.memberships_collection,
     dbm.invites_collection, dbm.meetings_collection, dbm.actions_collection,
-    dbm.activity_collection,
+    dbm.activity_collection, dbm.notifications_collection, dbm.comments_collection, dbm.password_resets_collection,
 ]
 
 FAKE_AI = {

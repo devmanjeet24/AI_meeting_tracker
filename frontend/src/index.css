@@ -1,4 +1,6 @@
-@import "tailwindcss";
+/* Scan only our own source. Without this, Tailwind v4 crawls the whole project folder, which made `vite build` hang for 10+ minutes. */
+@import "tailwindcss" source("../src");
+@source "../index.html";
 @import "tw-animate-css";
 @import "shadcn/tailwind.css";
 @import "@fontsource-variable/geist";

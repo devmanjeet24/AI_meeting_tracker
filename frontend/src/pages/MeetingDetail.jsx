@@ -16,7 +16,8 @@ import { isManagerUp } from "../lib/roles"
 import AttendeePicker from "../components/AttendeePicker"
 import JoinButton from "../components/JoinButton"
 import { fmtWhen, toLocalInput, localTimezone, endOf } from "../lib/time"
-import { CalendarClock, CalendarPlus, Ban, Link2 } from "lucide-react"
+import { CalendarClock, CalendarPlus, Ban, Link2, MessagesSquare, Repeat, Paperclip, History } from "lucide-react"
+import CommentsPanel from "../components/CommentsPanel"
 import { sentimentTone } from "../components/MeetingCard"
 import { formatDate } from "../utils/helpers"
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog"
@@ -27,6 +28,7 @@ const TABS = [
   { id: "ask", label: "Ask AI", icon: MessageSquare },
   { id: "email", label: "Follow-up", icon: Mail },
   { id: "notes", label: "Notes", icon: FileText },
+  { id: "discussion", label: "Discussion", icon: MessagesSquare },
 ]
 
 export default function MeetingDetail() {
@@ -57,6 +59,9 @@ export default function MeetingDetail() {
   const [newTask, setNewTask] = useState("")
   const [resched, setResched] = useState(null)
   const [confirmCancel, setConfirmCancel] = useState(false)
+  const [cancelScope, setCancelScope] = useState("one")
+  const [brief, setBrief] = useState(null)
+  const fileRef = useRef(null)
   const [postNotes, setPostNotes] = useState("")
 
   const load = useCallback(async () => {
@@ -71,6 +76,13 @@ export default function MeetingDetail() {
   }, [id])
 
   useEffect(() => { load() }, [load])
+
+  // "since last time" card for meetings that belong to a series
+  useEffect(() => {
+    if (m?.series_id && m.status === "scheduled") {
+      API.get(`/meetings/${id}/brief`).then(r => setBrief(r.data)).catch(() => setBrief(null))
+    } else setBrief(null)
+  }, [id, m?.series_id, m?.status])
   useEffect(() => { API.get("/workspace").then(r => setMembers(r.data.members)).catch(() => {}) }, [])
   useEffect(() => { chatEnd.current?.scrollIntoView({ behavior: "smooth" }) }, [chat, asking])
 
@@ -113,8 +125,8 @@ export default function MeetingDetail() {
 
   const cancelMeeting = async () => {
     try {
-      await API.post(`/meetings/${id}/cancel`)
-      toast("Meeting cancelled. Attendees were notified.")
+      const res = await API.post(`/meetings/${id}/cancel`, { scope: cancelScope })
+      toast(res.data.cancelled > 1 ? `${res.data.cancelled} meetings cancelled. Attendees were notified.` : "Meeting cancelled. Attendees were notified.")
       setConfirmCancel(false); await load()
     } catch (err) { toast(errorMessage(err, "Could not cancel."), "error"); setConfirmCancel(false) }
   }
@@ -127,6 +139,23 @@ export default function MeetingDetail() {
       a.href = url; a.download = `${(m.title || "meeting").replace(/[^\w-]+/g, "_")}.ics`; a.click()
       URL.revokeObjectURL(url)
     } catch (err) { toast(errorMessage(err, "Could not download the calendar file."), "error") }
+  }
+
+  const answer = async (response) => {
+    try {
+      await API.post(`/meetings/${id}/rsvp`, { response })
+      toast(response === "yes" ? "Great, see you there" : response === "no" ? "Noted, you will not attend" : "Marked as maybe")
+      await load()
+    } catch (err) { toast(errorMessage(err, "Could not save your answer."), "error") }
+  }
+
+  const loadTranscript = async (file) => {
+    if (!file) return
+    try {
+      const fd = new FormData(); fd.append("file", file)
+      const res = await API.post("/upload/notes", fd)
+      setPostNotes(res.data.notes); toast("Transcript loaded")
+    } catch (err) { toast(errorMessage(err, "The file could not be read."), "error") }
   }
 
   const submitNotes = async (e) => {
@@ -289,6 +318,9 @@ export default function MeetingDetail() {
               <p className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-emerald-300"><CalendarClock size={14} />
                 {m.status === "cancelled" ? "Cancelled" : "Upcoming meeting"}</p>
               <p className={`mt-1 text-lg font-semibold ${m.status === "cancelled" ? "text-emerald-100/40 line-through" : "text-emerald-50"}`}>{fmtWhen(m.scheduled_at)} <span className="text-sm font-normal text-emerald-100/50">· {m.duration_min || 30} min · ends {endOf(m).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" })}</span></p>
+              {m.series_id && (
+                <p className="mt-1.5 inline-flex items-center gap-1.5 text-xs text-emerald-100/55"><Repeat size={12} />Meeting {m.series_index} of {m.series_total} in a repeating series</p>
+              )}
               {m.agenda && <p className="mt-2 whitespace-pre-line text-sm text-emerald-100/65">{m.agenda}</p>}
               {m.meet_link && <p className="mt-2 flex items-center gap-1.5 truncate text-xs text-emerald-100/45"><Link2 size={12} />{m.meet_link}</p>}
             </div>
@@ -304,6 +336,29 @@ export default function MeetingDetail() {
             </div>
           </div>
 
+          {m.status === "scheduled" && (m.attendee_ids || []).includes(user?.id) && (
+            <div className="mt-5 flex flex-wrap items-center gap-3 border-t border-white/[0.07] pt-5">
+              <span className="text-sm text-emerald-100/65">Will you attend?</span>
+              {[["yes", "Yes"], ["maybe", "Maybe"], ["no", "No"]].map(([v, label]) => (
+                <button key={v} onClick={() => answer(v)} aria-pressed={m.rsvp?.[user.id]?.response === v}
+                  className={`rounded-full px-4 py-1.5 text-sm transition ${m.rsvp?.[user.id]?.response === v ? "bg-emerald-400/20 text-emerald-100 ring-1 ring-emerald-300/50" : "text-emerald-100/60 ring-1 ring-white/10 hover:bg-white/5"}`}>{label}</button>
+              ))}
+            </div>
+          )}
+
+          {m.status === "scheduled" && manage && (m.attendee_ids || []).length > 0 && (
+            <div className="mt-5 border-t border-white/[0.07] pt-4 text-xs text-emerald-100/60" aria-label="Responses">
+              <p className="mb-2 font-semibold uppercase tracking-wider text-emerald-300">Responses</p>
+              <ul className="flex flex-wrap gap-x-5 gap-y-1.5">
+                {(m.attendee_ids || []).map(uid => {
+                  const person = members.find(x => x.user_id === uid)
+                  const r = m.rsvp?.[uid]?.response
+                  return <li key={uid}>{person?.name || "Former member"}: <b className={r === "yes" ? "text-emerald-300" : r === "no" ? "text-rose-300" : r === "maybe" ? "text-amber-300" : "text-emerald-100/40"}>{r ? { yes: "Yes", no: "No", maybe: "Maybe" }[r] : "No answer yet"}</b></li>
+                })}
+              </ul>
+            </div>
+          )}
+
           {resched && (
             <form onSubmit={saveReschedule} className="mt-5 grid gap-3 border-t border-white/[0.07] pt-5 sm:grid-cols-[1fr_9rem_1fr_auto]">
               <Field type="datetime-local" aria-label="New date and time" min={toLocalInput(new Date())} value={resched.when} onChange={(e) => setResched({ ...resched, when: e.target.value })} />
@@ -316,6 +371,26 @@ export default function MeetingDetail() {
                 <button type="button" onClick={() => setResched(null)} className={btnSecondary}>Close</button>
               </div>
             </form>
+          )}
+        </section>
+      )}
+
+      {brief?.previous && (
+        <section className="glass mb-6 p-5" aria-label="Since last time">
+          <p className="mb-2 flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-emerald-300"><History size={14} />Since last time</p>
+          <p className="text-sm text-emerald-100/60">
+            <Link to={`/meetings/${brief.previous.id}`} className="font-medium text-emerald-200 hover:underline">{brief.previous.title}</Link>
+            {brief.previous.date && <span className="text-emerald-100/40"> · {brief.previous.date}</span>}
+          </p>
+          {brief.previous.summary && <p className="mt-2 text-sm leading-relaxed text-emerald-50/80">{brief.previous.summary}</p>}
+          {brief.previous.decisions.length > 0 && (
+            <ul className="mt-2 list-disc space-y-0.5 pl-5 text-sm text-emerald-100/70">{brief.previous.decisions.map((d, i) => <li key={i}>{d}</li>)}</ul>
+          )}
+          <p className="mb-1 mt-4 text-xs font-semibold uppercase tracking-wider text-amber-300">Still open ({brief.open_tasks.length})</p>
+          {brief.open_tasks.length === 0 ? <p className="text-sm text-emerald-100/45">Nothing left over. Everything from last time is done.</p> : (
+            <ul className="space-y-1 text-sm text-emerald-50/80">
+              {brief.open_tasks.map(t => <li key={t.id}>{t.task} <span className="text-emerald-100/45">· {t.owner || "unassigned"}{t.deadline ? ` · due ${t.deadline}` : ""}</span></li>)}
+            </ul>
           )}
         </section>
       )}
@@ -339,7 +414,11 @@ export default function MeetingDetail() {
             {manage ? (
               <form onSubmit={submitNotes} className="space-y-4">
                 <p className="text-sm text-emerald-100/55">Paste the notes here and the AI will write the summary, decisions and action items. The meeting then moves to your history.</p>
-                <Field as="textarea" rows={8} value={postNotes} onChange={(e) => setPostNotes(e.target.value)} placeholder="Paste or type the meeting notes..." aria-label="Meeting notes" />
+                <Field as="textarea" rows={8} value={postNotes} onChange={(e) => setPostNotes(e.target.value)} placeholder="Paste or type the meeting notes, or load a transcript file..." aria-label="Meeting notes" />
+                <div>
+                  <button type="button" onClick={() => fileRef.current?.click()} className={btnSecondary}><Paperclip size={14} /> Load transcript (.txt .vtt .srt .docx)</button>
+                  <input ref={fileRef} type="file" accept=".txt,.md,.vtt,.srt,.docx" className="hidden" aria-label="Transcript file" onChange={(e) => { loadTranscript(e.target.files[0]); e.target.value = "" }} />
+                </div>
                 <button className={btnPrimary} disabled={busy || !postNotes.trim()}>{busy ? "Analysing..." : "Analyse notes"}</button>
               </form>
             ) : <p className="text-sm text-emerald-100/55">A manager will add the notes after the meeting. You will see the summary here.</p>}
@@ -397,6 +476,12 @@ export default function MeetingDetail() {
                 {m.actions.map((a, i) => <ActionCard key={a._id} action={{ ...a, meeting_title: undefined }} refresh={load} index={i} members={members} />)}
               </div>
             ) : <p className="text-sm text-emerald-100/50">No action items for this meeting yet.</p>}
+          </div>
+        )}
+
+        {tab === "discussion" && (
+          <div className="glass max-w-3xl p-5">
+            <CommentsPanel objectType="meeting" objectId={id} />
           </div>
         )}
 
@@ -470,6 +555,12 @@ export default function MeetingDetail() {
             <DialogTitle>Cancel this meeting?</DialogTitle>
             <DialogDescription>Attendees are notified and get a cancellation for their calendar. You cannot undo this.</DialogDescription>
           </DialogHeader>
+          {m.series_id && (
+            <fieldset className="space-y-2 text-sm text-emerald-100/75">
+              <label className="flex cursor-pointer items-center gap-2"><input type="radio" name="scope" checked={cancelScope === "one"} onChange={() => setCancelScope("one")} className="accent-emerald-400" /> Only this meeting</label>
+              <label className="flex cursor-pointer items-center gap-2"><input type="radio" name="scope" checked={cancelScope === "future"} onChange={() => setCancelScope("future")} className="accent-emerald-400" /> This and all following meetings in the series</label>
+            </fieldset>
+          )}
           <DialogFooter>
             <button onClick={() => setConfirmCancel(false)} className={btnSecondary}>Keep meeting</button>
             <button onClick={cancelMeeting} className={btnDanger}>Cancel meeting</button>

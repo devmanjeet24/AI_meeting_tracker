@@ -58,13 +58,48 @@ Production build: `npm run build` (output in `frontend/dist`).
 Each workspace is private. Roles (Owner, Admin, Manager, Member) decide who can invite people, create
 meetings, assign tasks and change task status; see **Team** in the app. Invites are links you copy and send.
 
-## Deployment (Render + Vercel)
-**Backend (Render, Web Service):** root directory `backend`, build command `pip install -r requirements.txt`,
-start command `gunicorn app:app --bind 0.0.0.0:$PORT --timeout 120 --workers 2`.
-Set `MONGO_URI`, `GROQ_API_KEY`, `JWT_SECRET`, `CORS_ORIGINS` (your Vercel URL) and `PYTHON_VERSION=3.13.5`.
-A ready-made `render.yaml` is included.
+## Deployment (Render + Vercel, all free tiers)
 
-**Frontend (Vercel):** root directory `frontend`, framework preset Vite.
-Set `VITE_API_BASE_URL` to the Render URL (no trailing slash).
+Do these in order. Nothing here costs money, but free tiers have limits (see the end).
 
-In MongoDB Atlas, allow network access from `0.0.0.0/0` so Render can connect.
+**1. Database.** MongoDB Atlas free cluster. Network Access: allow `0.0.0.0/0` (Render has no fixed IP).
+
+**2. Backend on Render** (Web Service, free). Connect the repo; `render.yaml` already holds the settings
+(root `backend`, `pip install -r requirements.txt`, `gunicorn app:app --bind 0.0.0.0:$PORT --timeout 120 --workers 2`).
+Set these environment variables:
+
+| Variable | Value |
+|---|---|
+| `MONGO_URI` | your Atlas connection string |
+| `GROQ_API_KEY` | your Groq key |
+| `CORS_ORIGINS` | your Vercel URL, e.g. `https://my-app.vercel.app` (no trailing slash) |
+| `FRONTEND_URL` | the same Vercel URL (used in invite and password-reset links) |
+| `JWT_SECRET`, `CRON_SECRET`, `TRUST_PROXY` | filled in automatically by `render.yaml` |
+| `BREVO_API_KEY`, `MAIL_FROM` | optional, for email (see below) |
+
+**3. Frontend on Vercel.** Root directory `frontend`, framework preset Vite. Set `VITE_API_BASE_URL` to the Render URL
+(no trailing slash). `vercel.json` already rewrites all routes to the app.
+
+**4. Check it.** Open the Vercel URL, register (you become the Owner of your workspace), then visit
+`https://<your-api>.onrender.com/` and confirm it answers `{"message": "AI Meeting Tracker API Running..."}`.
+
+**5. Email (optional).** The app works without email: invites show a copy-link and password reset needs email, so set it up
+if you want "Forgot password". Render's free web services block outbound SMTP ports, so Gmail SMTP only works on your own
+computer. For the deployed app use Brevo's HTTP API: create a free Brevo account, verify a sender address, create an API key,
+then set `BREVO_API_KEY` and `MAIL_FROM` (the verified sender) on Render. Check Brevo's current free limits first. This path
+has not been tested against the real service.
+
+**6. Reminders (optional).** Task and meeting reminders need something to call `POST /jobs/reminders`, because a sleeping
+free server cannot run timers. `.github/workflows/reminders.yml` does it every 30 minutes for free. In your GitHub repo add two
+secrets (Settings > Secrets and variables > Actions): `BACKEND_URL` (the Render URL) and `CRON_SECRET` (copy it from Render's
+environment tab). GitHub may delay scheduled runs and can pause them on repositories with no activity.
+
+**Weekly summary email (optional).** `.github/workflows/digest.yml` calls `POST /jobs/digest` every Monday using the same two GitHub secrets. It only emails people who have open tasks, upcoming meetings or finished tasks, never twice within 6 days, and each person can switch it off on their Profile page. It needs email to be configured (see step 5).
+
+**CI.** `.github/workflows/tests.yml` runs the backend tests and a frontend build on every push and pull request.
+
+**Free-tier limits to know about**
+- Render free web services sleep after a period of inactivity; the first request after that takes up to about a minute.
+- Groq's free tier is rate limited; the app shows a clear error instead of crashing when the AI is unavailable.
+- Atlas free clusters have a small storage quota.
+- Check each provider's current terms; they change.

@@ -1,11 +1,12 @@
 import { useState } from "react"
-import { LogOut, Save, KeyRound } from "lucide-react"
+import { LogOut, Save, KeyRound, Download, Trash2 } from "lucide-react"
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import API from "../api/api"
 import DashboardLayout from "../Layout/DashboardLayout"
 import Field from "../components/fx/Field"
 import { useToast } from "../components/fx/Toast"
 import useUser from "../hooks/useUser"
-import { btnPrimary, btnSecondary, labelCls, errorBox, errorMessage } from "../lib/ui"
+import { btnPrimary, btnSecondary, btnDanger, labelCls, errorBox, errorMessage } from "../lib/ui"
 import { ROLE_LABEL } from "../lib/roles"
 
 export default function Profile() {
@@ -15,6 +16,9 @@ export default function Profile() {
   const [draft, setDraft] = useState(null)
   const [pw, setPw] = useState({ current_password: "", new_password: "" })
   const [pwError, setPwError] = useState("")
+  const [showDelete, setShowDelete] = useState(false)
+  const [delPw, setDelPw] = useState("")
+  const [delError, setDelError] = useState("")
 
   const name = draft ?? user?.name ?? ""
   const setName = setDraft
@@ -41,14 +45,47 @@ export default function Profile() {
     }
   }
 
+  const toggleDigest = async (e) => {
+    const value = e.target.checked
+    const before = user
+    setUser({ ...user, email_digest: value })
+    try {
+      await API.patch("/auth/me", { email_digest: value })
+      toast(value ? "Weekly summary on" : "Weekly summary off")
+    } catch (err) {
+      setUser(before)
+      toast(errorMessage(err, "Could not save."), "error")
+    }
+  }
+
   const changePassword = async (e) => {
     e.preventDefault()
     setPwError("")
     try {
-      await API.post("/auth/password", pw)
+      const res = await API.post("/auth/password", pw)
+      if (res.data.token) localStorage.setItem("token", res.data.token)   // other devices are signed out; this one continues
       setPw({ current_password: "", new_password: "" })
       toast("Password changed")
     } catch (err) { setPwError(errorMessage(err, "Could not change password.")) }
+  }
+
+  const exportData = async () => {
+    try {
+      const res = await API.get("/auth/export", { responseType: "blob" })
+      const url = URL.createObjectURL(res.data)
+      const a = document.createElement("a")
+      a.href = url; a.download = "my-data.json"; a.click()
+      URL.revokeObjectURL(url)
+    } catch (err) { toast(errorMessage(err, "Export failed."), "error") }
+  }
+
+  const deleteAccount = async (e) => {
+    e.preventDefault(); setDelError("")
+    try {
+      await API.delete("/auth/me", { data: { password: delPw } })
+      localStorage.removeItem("token")
+      window.location.href = "/"
+    } catch (err) { setDelError(errorMessage(err, "Could not delete the account.")) }
   }
 
   const logout = () => { localStorage.removeItem("token"); window.location.href = "/" }
@@ -79,6 +116,10 @@ export default function Profile() {
             <input type="checkbox" checked={user?.email_notifications !== false} onChange={toggleEmails} className="h-4 w-4 accent-emerald-400" />
             Email me about assignments and reminders
           </label>
+          <label className="flex cursor-pointer items-center gap-3 text-sm text-emerald-100/75">
+            <input type="checkbox" checked={user?.email_digest !== false} onChange={toggleDigest} className="h-4 w-4 accent-emerald-400" />
+            Send me a weekly summary (Mondays)
+          </label>
           <button className={btnPrimary}><Save size={15} /> Save</button>
         </form>
 
@@ -104,7 +145,33 @@ export default function Profile() {
           <button onClick={logout} className={btnSecondary}><LogOut size={15} /> Sign out</button>
         </div>
 
+        <div className="glass rise space-y-4 p-6 md:col-span-2" style={{ "--i": 3 }}>
+          <h2 className="font-display text-xl text-emerald-50">Your data</h2>
+          <p className="text-sm text-emerald-100/50">Download a copy of your profile, your tasks, comments and notifications, or delete your account for good.</p>
+          <div className="flex flex-wrap gap-3">
+            <button onClick={exportData} className={btnSecondary}><Download size={15} /> Download my data</button>
+            <button onClick={() => { setDelPw(""); setDelError(""); setShowDelete(true) }} className={`${btnSecondary} hover:!border-red-400/30 hover:!bg-red-500/10 hover:text-red-300`}><Trash2 size={15} /> Delete my account</button>
+          </div>
+        </div>
+
       </div>
+
+      <Dialog open={showDelete} onOpenChange={setShowDelete}>
+        <DialogContent>
+          <form onSubmit={deleteAccount} className="space-y-4">
+            <DialogHeader>
+              <DialogTitle>Delete your account?</DialogTitle>
+              <DialogDescription>This cannot be undone. Your comments and notifications are removed and tasks assigned to you become unassigned. If you are the only person in your workspace, the whole workspace is deleted. Owners with teammates must transfer ownership first.</DialogDescription>
+            </DialogHeader>
+            <Field type="password" autoComplete="current-password" placeholder="Enter your password to confirm" value={delPw} onChange={(e) => setDelPw(e.target.value)} required aria-label="Password" />
+            {delError && <p role="alert" className={errorBox}>{delError}</p>}
+            <DialogFooter>
+              <button type="button" onClick={() => setShowDelete(false)} className={btnSecondary}>Keep my account</button>
+              <button className={btnDanger} disabled={!delPw}>Delete forever</button>
+            </DialogFooter>
+          </form>
+        </DialogContent>
+      </Dialog>
 
     </DashboardLayout>
 

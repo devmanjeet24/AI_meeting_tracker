@@ -1,17 +1,20 @@
 import re
 from datetime import datetime, timezone, timedelta
+from config import Config
 from urllib.parse import urlparse
 from flask import Blueprint, request, jsonify, g, Response
-from database.db import meetings_collection, actions_collection, users_collection
+from database.db import meetings_collection, actions_collection, users_collection, comments_collection
 from services.ai_service import process_meeting_notes, ask_about_meeting
 from services.workspace_service import workspace_members, member_ids
 from services import activity
 from services.notify import notify_here
 from middleware.auth_middleware import require_perm
-from utils.access import meeting_scope
+from utils.access import meeting_scope, action_scope
+from utils.rbac import is_manager_up
 from utils.ratelimit import rate_limit
 from utils import ics as icsutil
-from utils.timeutil import parse_when, fmt_when, iso, end_of, TZ_RE
+from utils.timeutil import parse_when, fmt_when, iso, end_of, TZ_RE, FREQUENCIES, occurrences
+import uuid
 from bson.objectid import ObjectId
 from bson.errors import InvalidId
 
@@ -33,9 +36,19 @@ def _oid(value):
         return None
 
 
-def _serialize(doc):
+def _serialize(doc, keep_rsvp=False):
     doc["_id"] = str(doc["_id"])
+    if not keep_rsvp:
+        doc.pop("rsvp", None)       # answers are shown only on the meeting page, and only as allowed there
     return doc
+
+
+def _rsvp_view(meeting):
+    """Managers see everyone's answer; an attendee only sees their own."""
+    answers = meeting.get("rsvp") or {}
+    if is_manager_up(g.role):
+        return answers
+    return {g.user_id: answers[g.user_id]} if g.user_id in answers else {}
 
 
 def _get_visible(meeting_id):
@@ -148,6 +161,8 @@ def process_meeting():
 
     if not notes:
         return {"error": "notes are required"}, 400
+    if len(notes) > Config.MAX_NOTES_CHARS:
+        return {"error": f"Notes are too long (max {Config.MAX_NOTES_CHARS:,} characters)"}, 400
 
     attendees, err = _clean_attendees(data.get("attendee_ids"))
     if err:
@@ -229,8 +244,9 @@ def get_meeting(meeting_id):
 
     actions = list(actions_collection.find({"meeting_id": meeting_id, "workspace_id": g.workspace_id}))
     meeting["actions"] = [_serialize(a) for a in actions]
+    meeting["rsvp"] = _rsvp_view(meeting)
 
-    return jsonify(_serialize(meeting))
+    return jsonify(_serialize(meeting, keep_rsvp=True))
 
 
 @meeting_bp.route("/<meeting_id>", methods=["PATCH"])
@@ -404,7 +420,12 @@ def delete_meeting(meeting_id):
     if result.deleted_count == 0:
         return {"error": "Meeting not found"}, 404
 
+    gone = [str(a["_id"]) for a in actions_collection.find({"meeting_id": meeting_id, "workspace_id": g.workspace_id}, {"_id": 1})]
     actions_collection.delete_many({"meeting_id": meeting_id, "workspace_id": g.workspace_id})
+    comments_collection.delete_many({"workspace_id": g.workspace_id, "$or": [
+        {"object_type": "meeting", "object_id": meeting_id},
+        {"object_type": "action", "object_id": {"$in": gone}},
+    ]})
     activity.log("deleted", "meeting", meeting_id, label=(existing or {}).get("title"))
 
     return jsonify({"message": "Meeting deleted successfully"})
@@ -488,6 +509,39 @@ def _send_invites(meeting, ntype, title, method, only=None):
                     link=f"/meetings/{meeting['_id']}", attachments=attach)
 
 
+def _send_series_invite(meetings, method, title_prefix):
+    """ONE notification and ONE email (with every date in one calendar file) per attendee,
+    instead of a separate email for each meeting of the series."""
+    first = meetings[0]
+    org, atts = _people(first)
+    data = icsutil.build_ics_many(meetings, org, atts, method)
+    tz = first.get("timezone", "UTC")
+    dates = [fmt_when(m["scheduled_at"], tz) for m in meetings]
+    shown = "\n".join(f"- {d}" for d in dates[:6]) + (f"\n- ... and {len(dates) - 6} more" if len(dates) > 6 else "")
+    link = first.get("meet_link") or ""
+    body = f"{first.get('title') or 'Meeting'} ({len(meetings)} meetings)\n{shown}" + (f"\nJoin: {link}" if link else "")
+    attach = [{"filename": "series.ics", "content": data, "mimetype": "text/calendar",
+               "params": {"method": method, "charset": "utf-8"}}]
+    for uid in first.get("attendee_ids") or []:
+        notify_here(uid, "meeting_scheduled" if method != "CANCEL" else "meeting_cancelled",
+                    f"{title_prefix}: {first.get('title') or 'Meeting'}", body,
+                    link=f"/meetings/{first['_id']}", attachments=attach)
+
+
+def _clean_recurrence(value):
+    if value in (None, {}, ""):
+        return None, None
+    if not isinstance(value, dict) or value.get("freq") not in FREQUENCIES:
+        return None, "Repeat must be one of: " + ", ".join(FREQUENCIES)
+    try:
+        count = int(value.get("count"))
+    except (TypeError, ValueError):
+        return None, "Number of meetings must be a number"
+    if not 2 <= count <= 26:
+        return None, "A series can have between 2 and 26 meetings"
+    return {"freq": value["freq"], "count": count}, None
+
+
 @meeting_bp.route("/schedule", methods=["POST"])
 @require_perm("meeting.create")
 def schedule_meeting():
@@ -504,31 +558,55 @@ def schedule_meeting():
     if err:
         return {"error": err}, 400
 
+    recurrence, err = _clean_recurrence(data.get("recurrence"))
+    if err:
+        return {"error": err}, 400
+
     attendees, err = _clean_attendees(data.get("attendee_ids"))
     if err:
         return {"error": err}, 400
 
-    meeting = _new_meeting_doc({**data, "title": title, "notes": ""}, attendees, {
-        "status": "scheduled",
-        "scheduled_at": fields["scheduled_at"],
-        "timezone": fields.get("timezone", "UTC"),
-        "duration_min": fields.get("duration_min", 30),
-        "meet_link": fields.get("meet_link", ""),
-        "agenda": fields.get("agenda", ""),
-        "ics_sequence": 0,
-    })
-    result = meetings_collection.insert_one(meeting)
-    meeting["_id"] = str(result.inserted_id)
+    tz = fields.get("timezone", "UTC")
+    first_at = parse_when(fields["scheduled_at"])
+    times = occurrences(first_at, tz, recurrence["freq"], recurrence["count"]) if recurrence else [first_at]
+    series_id = uuid.uuid4().hex if recurrence else None
 
-    activity.log("scheduled", "meeting", meeting["_id"], after={"title": title, "at": meeting["scheduled_at"]}, label=title)
-    _send_invites(meeting, "meeting_scheduled", "Meeting scheduled", "REQUEST")
+    docs = []
+    for i, when in enumerate(times):
+        doc = _new_meeting_doc({**data, "title": title, "notes": ""}, attendees, {
+            "status": "scheduled",
+            "scheduled_at": iso(when),
+            "timezone": tz,
+            "duration_min": fields.get("duration_min", 30),
+            "meet_link": fields.get("meet_link", ""),
+            "agenda": fields.get("agenda", ""),
+            "ics_sequence": 0,
+            **({"series_id": series_id, "series_index": i + 1, "series_total": len(times),
+                "recurrence": recurrence} if recurrence else {}),
+        })
+        docs.append(doc)
 
-    return jsonify(meeting), 201
+    result = meetings_collection.insert_many(docs)
+    for d, oid in zip(docs, result.inserted_ids):
+        d["_id"] = str(oid)
+
+    activity.log("scheduled", "meeting", docs[0]["_id"], after={"title": title, "at": docs[0]["scheduled_at"],
+                 "series": len(docs) if recurrence else None}, label=title)
+    if recurrence:
+        _send_series_invite(docs, "REQUEST", "Recurring meeting scheduled")
+    else:
+        _send_invites(docs[0], "meeting_scheduled", "Meeting scheduled", "REQUEST")
+
+    out = _serialize(dict(docs[0]))
+    if recurrence:
+        out["occurrence_ids"] = [d["_id"] for d in docs]
+    return jsonify(out), 201
 
 
 @meeting_bp.route("/<meeting_id>/cancel", methods=["POST"])
 @require_perm("meeting.edit")
 def cancel_meeting(meeting_id):
+    """body {"scope": "one" | "future"}: "future" also cancels every LATER meeting of the same series."""
 
     meeting = _get_visible(meeting_id)
     if not meeting:
@@ -536,15 +614,86 @@ def cancel_meeting(meeting_id):
     if meeting.get("status") != "scheduled":
         return {"error": "Only an upcoming meeting can be cancelled"}, 400
 
-    changes = {"status": "cancelled", "cancelled_at": _now(),
-               "ics_sequence": int(meeting.get("ics_sequence") or 0) + 1}
-    meetings_collection.update_one({"_id": meeting["_id"]}, {"$set": changes})
+    scope = (request.get_json(silent=True) or {}).get("scope", "one")
+    if scope not in ("one", "future"):
+        return {"error": "scope must be 'one' or 'future'"}, 400
 
-    meeting = {**meeting, **changes}
-    activity.log("cancelled", "meeting", meeting_id, label=meeting.get("title"))
-    _send_invites(meeting, "meeting_cancelled", "Meeting cancelled", "CANCEL")
+    targets = [meeting]
+    if scope == "future" and meeting.get("series_id"):
+        targets = list(meetings_collection.find({
+            **meeting_scope(), "series_id": meeting["series_id"], "status": "scheduled",
+            "scheduled_at": {"$gte": meeting["scheduled_at"]},
+        }).sort("scheduled_at", 1))
 
-    return {"message": "cancelled"}
+    cancelled = []
+    for m in targets:
+        changes = {"status": "cancelled", "cancelled_at": _now(), "ics_sequence": int(m.get("ics_sequence") or 0) + 1}
+        meetings_collection.update_one({"_id": m["_id"]}, {"$set": changes})
+        cancelled.append({**m, **changes, "_id": str(m["_id"])})
+
+    activity.log("cancelled", "meeting", meeting_id, label=meeting.get("title"),
+                 after={"count": len(cancelled)} if len(cancelled) > 1 else None)
+    if len(cancelled) > 1:
+        _send_series_invite(cancelled, "CANCEL", "Meetings cancelled")
+    else:
+        _send_invites(cancelled[0], "meeting_cancelled", "Meeting cancelled", "CANCEL")
+
+    return {"message": "cancelled", "cancelled": len(cancelled)}
+
+
+@meeting_bp.route("/<meeting_id>/rsvp", methods=["POST"])
+@require_perm("meeting.read")
+def rsvp(meeting_id):
+    """An invited person answers yes / maybe / no. Only people on the attendee list can answer."""
+
+    meeting = _get_visible(meeting_id)
+    if not meeting:
+        return {"error": "Meeting not found"}, 404
+    if g.user_id not in (meeting.get("attendee_ids") or []):
+        return {"error": "You were not invited to this meeting"}, 403
+    if meeting.get("status") != "scheduled":
+        return {"error": "You can only answer for an upcoming meeting"}, 400
+
+    answer = (request.get_json(silent=True) or {}).get("response")
+    if answer not in ("yes", "maybe", "no"):
+        return {"error": "response must be yes, maybe or no"}, 400
+
+    previous = ((meeting.get("rsvp") or {}).get(g.user_id) or {}).get("response")
+    meetings_collection.update_one({"_id": meeting["_id"]}, {"$set": {f"rsvp.{g.user_id}": {"response": answer, "at": _now()}}})
+
+    if previous != answer:   # tell the organiser only when the answer actually changed
+        words = {"yes": "is going to", "maybe": "might come to", "no": "cannot attend"}
+        notify_here(meeting.get("organizer_id"), "rsvp", f"{g.user_name} {words[answer]}", meeting.get("title") or "Meeting",
+                    link=f"/meetings/{meeting_id}", email=False)
+    return {"message": "saved", "response": answer}
+
+
+@meeting_bp.route("/<meeting_id>/brief", methods=["GET"])
+@require_perm("meeting.read")
+def pre_meeting_brief(meeting_id):
+    """For a meeting in a series: what the previous meeting decided and which of its tasks are still open."""
+
+    meeting = _get_visible(meeting_id)
+    if not meeting:
+        return {"error": "Meeting not found"}, 404
+    if not meeting.get("series_id"):
+        return {"previous": None, "open_tasks": []}
+
+    prev = meetings_collection.find_one(
+        {**meeting_scope(), "series_id": meeting["series_id"], "status": "completed",
+         "scheduled_at": {"$lt": meeting["scheduled_at"]}},
+        sort=[("scheduled_at", -1)],
+    )
+    if not prev:
+        return {"previous": None, "open_tasks": []}
+
+    tasks = actions_collection.find({**action_scope(), "meeting_id": str(prev["_id"]), "status": {"$ne": "Done"}})
+    return {
+        "previous": {"id": str(prev["_id"]), "title": prev.get("title"), "date": (prev.get("scheduled_at") or "")[:10],
+                     "summary": prev.get("summary"), "decisions": prev.get("decisions") or []},
+        "open_tasks": [{"id": str(t["_id"]), "task": t.get("task"), "owner": t.get("owner"),
+                        "deadline": t.get("deadline"), "status": t.get("status")} for t in tasks],
+    }
 
 
 @meeting_bp.route("/<meeting_id>/notes", methods=["POST"])
@@ -562,6 +711,8 @@ def add_notes(meeting_id):
     notes = ((request.get_json(silent=True) or {}).get("notes") or "").strip()
     if not notes:
         return {"error": "notes are required"}, 400
+    if len(notes) > Config.MAX_NOTES_CHARS:
+        return {"error": f"Notes are too long (max {Config.MAX_NOTES_CHARS:,} characters)"}, 400
 
     ai_result = process_meeting_notes(notes)
     if ai_result is None:

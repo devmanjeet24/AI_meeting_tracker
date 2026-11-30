@@ -11,6 +11,7 @@ class Config:
     JWT_SECRET = os.getenv("JWT_SECRET")
 
     MAX_UPLOAD_BYTES = 2 * 1024 * 1024  # 2 MB
+    MAX_NOTES_CHARS = 120_000           # keeps one AI request a sane size
 
     # Used to build invite links shown to the owner (copy and send).
     FRONTEND_URL = os.getenv("FRONTEND_URL", "http://localhost:5173").rstrip("/")
@@ -29,6 +30,11 @@ class Config:
 
     # Shared secret for POST /jobs/reminders (called by a free external cron). Unset = endpoint disabled.
     CRON_SECRET = os.getenv("CRON_SECRET")
+
+    PASSWORD_RESET_TTL_MINUTES = 60
+    # Dev only: when email is NOT configured, print outgoing mail (incl. reset links) to the server log.
+    DEV_LOG_EMAILS = os.getenv("DEV_LOG_EMAILS") == "1"
+    MAX_REQUEST_BYTES = 3 * 1024 * 1024
 
     # In-memory rate limiting (set RATE_LIMIT_ENABLED=0 to switch off, e.g. in tests).
     RATE_LIMIT_ENABLED = os.getenv("RATE_LIMIT_ENABLED", "1") != "0"

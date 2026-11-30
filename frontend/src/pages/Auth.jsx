@@ -143,6 +143,12 @@ export default function Auth() {
             </div>
           </div>
 
+          {isLogin && (
+            <p className="-mt-2 text-right text-sm">
+              <button type="button" className="a-link" onClick={() => navigate("/forgot")}>Forgot password?</button>
+            </p>
+          )}
+
           {error && <p role="alert" className="a-err">{error}</p>}
 
           <Magnetic strength={0.2}>

@@ -1,0 +1,31 @@
+# Free scheduler for task and meeting reminders.
+# The free Render web service goes to sleep, so it cannot run timers itself.
+# This workflow wakes it up and calls POST /jobs/reminders every 30 minutes.
+#
+# One-time setup: repo Settings > Secrets and variables > Actions > New repository secret
+#   BACKEND_URL  = https://your-api.onrender.com        (no trailing slash)
+#   CRON_SECRET  = the same value as the CRON_SECRET env var on Render
+name: reminders
+
+on:
+  schedule:
+    - cron: "*/30 * * * *"
+  workflow_dispatch:
+
+jobs:
+  ping:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Call the reminder endpoint
+        env:
+          BACKEND_URL: ${{ secrets.BACKEND_URL }}
+          CRON_SECRET: ${{ secrets.CRON_SECRET }}
+        run: |
+          if [ -z "$BACKEND_URL" ] || [ -z "$CRON_SECRET" ]; then
+            echo "BACKEND_URL / CRON_SECRET are not set: skipping."
+            exit 0
+          fi
+          curl --fail --silent --show-error --max-time 100 \
+               --retry 3 --retry-delay 20 --retry-all-errors \
+               -X POST -H "X-Cron-Secret: $CRON_SECRET" \
+               "$BACKEND_URL/jobs/reminders"

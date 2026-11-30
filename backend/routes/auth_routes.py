@@ -1,16 +1,23 @@
 import hashlib
 import re
-from datetime import datetime, timezone
+import secrets
+from datetime import datetime, timedelta, timezone
 import bcrypt
 from bson.objectid import ObjectId
-from flask import Blueprint, request, jsonify, g
+from flask import Blueprint, request, jsonify, g, Response
+import json
 from pymongo.errors import DuplicateKeyError
-from database.db import users_collection, workspaces_collection, invites_collection
+from config import Config
+from database.db import (
+    users_collection, workspaces_collection, invites_collection, memberships_collection, meetings_collection,
+    actions_collection, comments_collection, activity_collection, notifications_collection, password_resets_collection,
+)
+from services import mailer
 from utils.jwt_handler import generate_token
 from utils.ratelimit import rate_limit
 from middleware.auth_middleware import login_required
 from services.workspace_service import (
-    create_personal_workspace, add_member, get_membership, now,
+    create_personal_workspace, add_member, get_membership, now, detach_user_data,
 )
 
 auth_bp = Blueprint("auth", __name__)
@@ -139,6 +146,7 @@ def me():
         "name": user.get("name", ""),
         "email": user["email"],
         "email_notifications": user.get("email_notifications", True),
+        "email_digest": user.get("email_digest", True),
         "role": m["role"] if m else None,
         "workspace": {"id": m["workspace_id"], "name": ws["name"] if ws else ""} if m else None,
     }
@@ -159,6 +167,9 @@ def update_me():
 
     if "email_notifications" in data:
         changes["email_notifications"] = bool(data["email_notifications"])
+
+    if "email_digest" in data:
+        changes["email_digest"] = bool(data["email_digest"])
 
     if not changes:
         return {"error": "Nothing to update"}, 400
@@ -185,7 +196,133 @@ def change_password():
 
     users_collection.update_one(
         {"email": g.user_email},
-        {"$set": {"password": bcrypt.hashpw(new.encode(), bcrypt.gensalt())}}
+        {"$set": {"password": bcrypt.hashpw(new.encode(), bcrypt.gensalt()), "pwd_changed_at": int(datetime.now(timezone.utc).timestamp())}}
     )
 
-    return {"message": "Password updated"}
+    # every older session stops working; this one continues with a fresh token
+    fresh = users_collection.find_one({"_id": g.user["_id"]})
+    return {"message": "Password updated", "token": generate_token(fresh)}
+
+
+# ---------------------------------------------------------------------------
+# Forgot / reset password
+# ---------------------------------------------------------------------------
+
+@auth_bp.route("/forgot", methods=["POST"])
+@rate_limit("forgot", 5)
+def forgot_password():
+    """Always answers the same way, so it cannot be used to find out which emails are registered."""
+    generic = {"message": "If that email has an account, a reset link is on its way."}
+    email = ((request.get_json(silent=True) or {}).get("email") or "").strip().lower()
+    if not EMAIL_RE.match(email):
+        return generic
+
+    user = users_collection.find_one({"email": email})
+    if not user:
+        return generic
+
+    uid = str(user["_id"])
+    recent = password_resets_collection.find_one(
+        {"user_id": uid, "status": "pending", "created_at": {"$gt": (datetime.now(timezone.utc) - timedelta(seconds=60)).isoformat()}}
+    )
+    if recent:               # at most one email per minute per account (stops mail-bombing someone)
+        return generic
+
+    password_resets_collection.update_many({"user_id": uid, "status": "pending"}, {"$set": {"status": "revoked"}})
+    token = secrets.token_urlsafe(32)
+    password_resets_collection.insert_one({
+        "user_id": uid, "token_hash": hash_token(token), "status": "pending",
+        "created_at": datetime.now(timezone.utc).isoformat(),
+        "expires_at": (datetime.now(timezone.utc) + timedelta(minutes=Config.PASSWORD_RESET_TTL_MINUTES)).isoformat(),
+    })
+    mailer.send_email(
+        email, "Reset your AI Meeting Tracker password",
+        f"Someone asked to reset the password for this account.\n\nChoose a new password: {Config.FRONTEND_URL}/reset?token={token}\n\n"
+        f"The link works once and expires in {Config.PASSWORD_RESET_TTL_MINUTES} minutes. If this was not you, ignore this email: your password stays the same.",
+    )
+    return generic
+
+
+@auth_bp.route("/reset", methods=["POST"])
+@rate_limit("reset", 10)
+def reset_password():
+    data = request.get_json(silent=True) or {}
+    token = (data.get("token") or "").strip()
+    new = data.get("new_password") or ""
+
+    if len(new) < 6:
+        return {"error": "New password must be at least 6 characters"}, 400
+
+    row = password_resets_collection.find_one({"token_hash": hash_token(token)}) if token else None
+    if not row or row.get("status") != "pending" or row["expires_at"] < datetime.now(timezone.utc).isoformat():
+        return {"error": "This reset link is invalid or has expired"}, 400
+
+    # single use: only one request can flip pending -> used
+    claimed = password_resets_collection.update_one({"_id": row["_id"], "status": "pending"}, {"$set": {"status": "used"}})
+    if claimed.modified_count != 1:
+        return {"error": "This reset link is invalid or has expired"}, 400
+
+    from bson.objectid import ObjectId
+    users_collection.update_one({"_id": ObjectId(row["user_id"])}, {"$set": {
+        "password": bcrypt.hashpw(new.encode(), bcrypt.gensalt()),
+        "pwd_changed_at": int(datetime.now(timezone.utc).timestamp()),    # logs out every old session
+    }})
+    password_resets_collection.update_many({"user_id": row["user_id"], "status": "pending"}, {"$set": {"status": "revoked"}})
+    return {"message": "Password updated. You can sign in now."}
+
+
+# ---------------------------------------------------------------------------
+# Your data: export and delete
+# ---------------------------------------------------------------------------
+
+@auth_bp.route("/export", methods=["GET"])
+@login_required
+def export_my_data():
+    m = get_membership(g.user_id)
+    ws = workspaces_collection.find_one({"_id": ObjectId(m["workspace_id"])}) if m else None
+
+    def clean(doc, drop=("_id", "workspace_id", "user_id")):
+        return {k: v for k, v in doc.items() if k not in drop}
+
+    payload = {
+        "exported_at": now(),
+        "profile": {"id": g.user_id, "name": g.user.get("name"), "email": g.user_email, "created_at": g.user.get("created_at"),
+                    "email_notifications": g.user.get("email_notifications", True)},
+        "workspace": {"name": ws["name"] if ws else None, "role": m["role"] if m else None},
+        "tasks_assigned_to_me": [clean(a, ("_id", "workspace_id", "assignee_id", "created_by")) for a in actions_collection.find({"assignee_id": g.user_id})],
+        "my_comments": [clean(c, ("_id", "workspace_id", "author_id")) for c in comments_collection.find({"author_id": g.user_id})],
+        "my_notifications": [clean(n) for n in notifications_collection.find({"user_id": g.user_id})],
+    }
+    return Response(json.dumps(payload, indent=2, default=str), mimetype="application/json",
+                    headers={"Content-Disposition": 'attachment; filename="my-data.json"'})
+
+
+@auth_bp.route("/me", methods=["DELETE"])
+@login_required
+@rate_limit("delete-account", 5)
+def delete_account():
+    """Permanently delete your account. Needs your password. An owner with teammates must hand over
+    ownership first (otherwise their team would lose everything)."""
+    password = (request.get_json(silent=True) or {}).get("password") or ""
+    if not bcrypt.checkpw(password.encode(), g.user["password"]):
+        return {"error": "Password is incorrect"}, 401
+
+    m = get_membership(g.user_id)
+    if m and m["role"] == "owner":
+        if memberships_collection.count_documents({"workspace_id": m["workspace_id"]}) > 1:
+            return {"error": "You own a workspace that has other people in it. Transfer ownership (Team page) or remove them first."}, 409
+        ws = m["workspace_id"]                       # solo owner: the whole workspace goes with the account
+        for coll in (meetings_collection, actions_collection, comments_collection, activity_collection,
+                     invites_collection, memberships_collection):
+            coll.delete_many({"workspace_id": ws})
+        workspaces_collection.delete_one({"_id": ObjectId(ws)})
+    elif m:
+        detach_user_data(m["workspace_id"], g.user_id)
+        memberships_collection.delete_one({"_id": m["_id"]})
+
+    comments_collection.delete_many({"author_id": g.user_id})
+    notifications_collection.delete_many({"user_id": g.user_id})
+    password_resets_collection.delete_many({"user_id": g.user_id})
+    activity_collection.update_many({"actor_id": g.user_id}, {"$set": {"actor_name": "Deleted user"}})
+    users_collection.delete_one({"_id": g.user["_id"]})
+    return {"message": "Account deleted"}

@@ -27,6 +27,11 @@ def _authenticate():
     if not user:
         return jsonify({"error": "Invalid token"}), 401
 
+    # a password change/reset logs out every older session
+    changed = user.get("pwd_changed_at")
+    if changed and int(data.get("iat", 0)) < int(changed):
+        return jsonify({"error": "Invalid token"}), 401
+
     g.user = user
     g.user_email = user["email"]
     g.user_id = str(user["_id"])

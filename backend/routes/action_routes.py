@@ -2,7 +2,7 @@ import csv
 import io
 from datetime import datetime, timezone
 from flask import Blueprint, jsonify, request, g, Response
-from database.db import actions_collection, meetings_collection
+from database.db import actions_collection, meetings_collection, comments_collection
 from bson.objectid import ObjectId
 from bson.errors import InvalidId
 from middleware.auth_middleware import require_perm
@@ -79,8 +79,13 @@ def get_actions():
     else:
         visible = None
 
+    counts = {}
+    for c in comments_collection.find({"workspace_id": g.workspace_id, "object_type": "action"}, {"object_id": 1}):
+        counts[c["object_id"]] = counts.get(c["object_id"], 0) + 1
+
     for a in actions:
         a["_id"] = str(a["_id"])
+        a["comment_count"] = counts.get(a["_id"], 0)
         a["meeting_title"] = titles.get(a.get("meeting_id"))
         a["meeting_accessible"] = visible is None or a.get("meeting_id") in visible
         a["assignee_name"] = names.get(a.get("assignee_id"))
@@ -223,5 +228,6 @@ def delete_action(id):
     if result.deleted_count == 0:
         return {"error": "Action not found"}, 404
 
+    comments_collection.delete_many({"workspace_id": g.workspace_id, "object_type": "action", "object_id": id})
     activity.log("deleted", "action", id, label=(existing or {}).get("task"))
     return {"message": "deleted"}

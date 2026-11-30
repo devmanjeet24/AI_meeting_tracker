@@ -67,13 +67,30 @@ def list_activity():
 
 # ---------- reminders: called by a free external cron (Render free sleeps) ----------
 
-@jobs_bp.route("/reminders", methods=["POST"])
-def send_reminders():
+def _cron_guard():
+    """None when the caller presented the right secret, otherwise the error response."""
     secret = Config.CRON_SECRET
     if not secret:
-        return {"error": "Reminders are disabled (CRON_SECRET not set)"}, 404
+        return {"error": "Scheduled jobs are disabled (CRON_SECRET not set)"}, 404
     if not hmac.compare_digest(request.headers.get("X-Cron-Secret", ""), secret):
         return {"error": "Unauthorized"}, 401
+    return None
+
+
+@jobs_bp.route("/digest", methods=["POST"])
+def weekly_digest():
+    denied = _cron_guard()
+    if denied:
+        return denied
+    from services.digest import run_digest
+    return run_digest()
+
+
+@jobs_bp.route("/reminders", methods=["POST"])
+def send_reminders():
+    denied = _cron_guard()
+    if denied:
+        return denied
 
     today = date.today()
     sent = {"due_soon": 0, "overdue": 0, "meeting_soon": 0}

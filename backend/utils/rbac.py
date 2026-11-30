@@ -31,6 +31,10 @@ PERMISSIONS = {
     "action.status": _WORKING,       # members: own assigned tasks only (enforced in route)
     "action.delete": _MANAGER_UP,
     "activity.view": _MANAGER_UP,
+    "comment.read": _WORKING,
+    "comment.write": _WORKING,
+    "stats.team": _MANAGER_UP,
+    "ai.ask": _WORKING,
     # analytics
     "stats.view": _WORKING,
 }

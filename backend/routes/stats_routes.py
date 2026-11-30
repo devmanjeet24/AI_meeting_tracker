@@ -1,4 +1,5 @@
 from collections import Counter
+from services.workspace_service import workspace_members
 from datetime import datetime, timedelta, timezone
 from flask import Blueprint, jsonify, g
 from database.db import actions_collection, meetings_collection
@@ -69,4 +70,75 @@ def overview():
         "top_topics": [{"topic": t, "count": c} for t, c in topics.most_common(8)],
         "weekly": weeks,
         "due_soon": upcoming[:5],
+    })
+
+
+def _dt(value):
+    try:
+        d = datetime.fromisoformat(value)
+        return d if d.tzinfo else d.replace(tzinfo=timezone.utc)
+    except (TypeError, ValueError):
+        return None
+
+
+@stats_bp.route("/team", methods=["GET"])
+@require_perm("stats.team")
+def team_insights():
+    """Who is carrying what. Managers and above only (it shows everyone's workload)."""
+    now = datetime.now(timezone.utc)
+    members = [m for m in workspace_members(g.workspace_id) if m["role"] != "viewer"]
+    per = {m["user_id"]: {
+        "user_id": m["user_id"], "name": m["name"], "role": m["role"],
+        "open": 0, "in_progress": 0, "overdue": 0, "done_30d": 0, "done_total": 0, "_days": [],
+    } for m in members}
+
+    unassigned = 0
+    week_start = (now - timedelta(days=now.weekday())).date()
+    weeks = {(week_start - timedelta(weeks=i)).isoformat(): 0 for i in range(7, -1, -1)}
+
+    for a in actions_collection.find({"workspace_id": g.workspace_id}):
+        row = per.get(a.get("assignee_id"))
+        done = a.get("status") == "Done"
+        completed = _dt(a.get("completed_at")) if done else None
+
+        if done and completed:
+            key = (completed.date() - timedelta(days=completed.weekday())).isoformat()
+            if key in weeks:
+                weeks[key] += 1
+
+        if not row:
+            if not done:
+                unassigned += 1
+            continue
+
+        if done:
+            row["done_total"] += 1
+            if completed and (now - completed).days <= 30:
+                row["done_30d"] += 1
+            created = _dt(a.get("created_at"))
+            if completed and created and completed >= created:
+                row["_days"].append((completed - created).total_seconds() / 86400)
+        else:
+            row["open"] += 1
+            if a.get("status") == "In Progress":
+                row["in_progress"] += 1
+            if is_overdue(a):
+                row["overdue"] += 1
+
+    out = []
+    for r in per.values():
+        days = r.pop("_days")
+        r["avg_days_to_complete"] = round(sum(days) / len(days), 1) if days else None
+        out.append(r)
+    out.sort(key=lambda r: (-r["open"], r["name"].lower()))
+
+    return jsonify({
+        "members": out,
+        "unassigned_open": unassigned,
+        "completed_by_week": [{"week": k, "completed": v} for k, v in weeks.items()],
+        "totals": {
+            "open": sum(r["open"] for r in out) + unassigned,
+            "overdue": sum(r["overdue"] for r in out),
+            "done_30d": sum(r["done_30d"] for r in out),
+        },
     })

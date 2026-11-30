@@ -1,0 +1,26 @@
+# Free scheduler for the weekly summary email (Mondays 03:30 UTC, about 09:00 in India).
+# Same two repository secrets as reminders.yml: BACKEND_URL and CRON_SECRET.
+name: weekly-digest
+
+on:
+  schedule:
+    - cron: "30 3 * * 1"
+  workflow_dispatch:
+
+jobs:
+  ping:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Call the digest endpoint
+        env:
+          BACKEND_URL: ${{ secrets.BACKEND_URL }}
+          CRON_SECRET: ${{ secrets.CRON_SECRET }}
+        run: |
+          if [ -z "$BACKEND_URL" ] || [ -z "$CRON_SECRET" ]; then
+            echo "BACKEND_URL / CRON_SECRET are not set: skipping."
+            exit 0
+          fi
+          curl --fail --silent --show-error --max-time 100 \
+               --retry 3 --retry-delay 20 --retry-all-errors \
+               -X POST -H "X-Cron-Secret: $CRON_SECRET" \
+               "$BACKEND_URL/jobs/digest"

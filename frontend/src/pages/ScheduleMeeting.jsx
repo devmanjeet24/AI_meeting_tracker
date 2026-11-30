@@ -25,7 +25,7 @@ export default function ScheduleMeeting() {
   const [error, setError] = useState("")
 
   const soon = new Date(Date.now() + 3600000); soon.setMinutes(0, 0, 0)
-  const [f, setF] = useState({ title: "", type: "Planning", when: toLocalInput(soon), duration: 30, link: "", agenda: "", attendees: [] })
+  const [f, setF] = useState({ title: "", type: "Planning", when: toLocalInput(soon), duration: 30, link: "", agenda: "", attendees: [], repeat: "none", count: 8 })
   const set = (k) => (e) => setF({ ...f, [k]: e.target.value })
 
   useEffect(() => { API.get("/workspace").then(r => setMembers(r.data.members)).catch(() => {}) }, [])
@@ -49,8 +49,9 @@ export default function ScheduleMeeting() {
         duration_min: Number(f.duration), attendee_ids: f.attendees,
         scheduled_at: new Date(f.when).toISOString(),      // absolute UTC instant, so every timezone agrees
         timezone: localTimezone(),
+        ...(f.repeat !== "none" ? { recurrence: { freq: f.repeat, count: Number(f.count) } } : {}),
       })
-      toast("Meeting scheduled")
+      toast(f.repeat !== "none" ? `${f.count} meetings scheduled` : "Meeting scheduled")
       navigate(`/meetings/${res.data._id}`)
     } catch (err) {
       setError(errorMessage(err, "Could not schedule the meeting."))
@@ -81,6 +82,30 @@ export default function ScheduleMeeting() {
               {DURATIONS.map(d => <option key={d} value={d}>{d} minutes</option>)}
             </Field>
           </div>
+
+          <div>
+            <label htmlFor="repeat" className={labelCls}>Repeat</label>
+            <Field as="select" id="repeat" value={f.repeat} onChange={set("repeat")}>
+              <option value="none">Does not repeat</option>
+              <option value="daily">Every day</option>
+              <option value="weekly">Every week</option>
+              <option value="biweekly">Every 2 weeks</option>
+              <option value="monthly">Every month</option>
+            </Field>
+          </div>
+
+          {f.repeat !== "none" ? (
+            <div>
+              <label htmlFor="count" className={labelCls}>Number of meetings (2-26)</label>
+              <Field id="count" type="number" min={2} max={26} value={f.count} onChange={set("count")} />
+            </div>
+          ) : <div className="hidden sm:block" />}
+
+          {f.repeat !== "none" && (
+            <p className="sm:col-span-2 -mt-2 text-xs text-emerald-100/45">
+              This creates {f.count || "?"} separate meetings at the same local time. Attendees get one email with all the dates, and you can cancel one meeting or all the following ones later.
+            </p>
+          )}
 
           <div className="sm:col-span-2">
             <div className="mb-1.5 flex items-center justify-between">

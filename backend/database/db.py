@@ -1,23 +1,54 @@
+import threading
 from pymongo import MongoClient
+from pymongo.errors import ServerSelectionTimeoutError, ConnectionFailure
 from config import Config
 
-if Config.MONGO_URI == "mock":
-    # Dev/test-only in-memory database (data is lost on restart): MONGO_URI=mock
-    import mongomock
-    client = mongomock.MongoClient()
-else:
-    client = MongoClient(Config.MONGO_URI, serverSelectionTimeoutMS=8000)
+# The database client is created on FIRST USE, not at import time. Creating a MongoClient for an
+# Atlas "mongodb+srv://" address does a DNS lookup; if DNS or Atlas hiccups while the server boots,
+# an import-time client would crash every worker (a restart loop on Render). Now the server always
+# starts, and requests answer 503 "database unreachable" until the database is reachable again.
+_client = None
+_lock = threading.Lock()
 
-db = client["ai_meeting_tracker"]
 
-meetings_collection = db["meetings"]
-actions_collection = db["actions"]
-users_collection = db["users"]
-workspaces_collection = db["workspaces"]
-memberships_collection = db["memberships"]
-invites_collection = db["invites"]
-activity_collection = db["activity_log"]
-notifications_collection = db["notifications"]
+def get_db():
+    global _client
+    if _client is None:
+        with _lock:
+            if _client is None:
+                try:
+                    if Config.MONGO_URI == "mock":
+                        # Dev/test-only in-memory database (data is lost on restart): MONGO_URI=mock
+                        import mongomock
+                        _client = mongomock.MongoClient()
+                    else:
+                        _client = MongoClient(Config.MONGO_URI, serverSelectionTimeoutMS=8000)
+                except Exception as e:      # DNS failure, malformed address, ...
+                    raise ServerSelectionTimeoutError(f"could not create the database client ({type(e).__name__})") from e
+                print("MongoDB client ready")
+    return _client["ai_meeting_tracker"]
+
+
+class _LazyCollection:
+    """Behaves like a pymongo collection; connects to the database the first time it is used."""
+
+    def __init__(self, name):
+        self._name = name
+
+    def __getattr__(self, item):
+        return getattr(get_db()[self._name], item)
+
+
+meetings_collection = _LazyCollection("meetings")
+actions_collection = _LazyCollection("actions")
+users_collection = _LazyCollection("users")
+workspaces_collection = _LazyCollection("workspaces")
+memberships_collection = _LazyCollection("memberships")
+invites_collection = _LazyCollection("invites")
+activity_collection = _LazyCollection("activity_log")
+notifications_collection = _LazyCollection("notifications")
+comments_collection = _LazyCollection("comments")
+password_resets_collection = _LazyCollection("password_resets")
 
 
 def ensure_indexes():
@@ -34,12 +65,15 @@ def ensure_indexes():
         (actions_collection, [("meeting_id", 1)], {}),
         (activity_collection, [("workspace_id", 1), ("at", -1)], {}),
         (notifications_collection, [("user_id", 1), ("created_at", -1)], {}),
+        (password_resets_collection, [("token_hash", 1)], {"unique": True}),
+        (password_resets_collection, [("user_id", 1)], {}),
+        (comments_collection, [("workspace_id", 1), ("object_type", 1), ("object_id", 1), ("created_at", 1)], {}),
     ]
     for coll, keys, opts in specs:
         try:
             coll.create_index(keys, **opts)
-        except Exception as e:  # e.g. duplicate data blocking a unique index
+        except (ServerSelectionTimeoutError, ConnectionFailure):
+            raise                # database down: stop now (the caller retries on a later request)
+        except Exception as e:   # e.g. duplicate data blocking a unique index
             print(f"Index warning on {coll.name} {keys}: {e}")
 
-
-print("MongoDB Connected")
