@@ -12,6 +12,27 @@ class Config:
 
     MAX_UPLOAD_BYTES = 2 * 1024 * 1024  # 2 MB
 
+    # Used to build invite links shown to the owner (copy and send).
+    FRONTEND_URL = os.getenv("FRONTEND_URL", "http://localhost:5173").rstrip("/")
+    INVITE_TTL_DAYS = 7
+
+    # ---- Email (all optional; with nothing set the app works and just skips emails) ----
+    # Option A, local/dev: Gmail SMTP with an App Password.
+    SMTP_HOST = os.getenv("SMTP_HOST", "smtp.gmail.com")
+    SMTP_PORT = int(os.getenv("SMTP_PORT", "587"))
+    SMTP_USER = os.getenv("SMTP_USER")
+    SMTP_APP_PASSWORD = os.getenv("SMTP_APP_PASSWORD")
+    # Option B, deployed on Render free (SMTP ports are blocked there): Brevo HTTP API.
+    BREVO_API_KEY = os.getenv("BREVO_API_KEY")
+    MAIL_FROM = os.getenv("MAIL_FROM") or os.getenv("SMTP_USER")
+    MAIL_FROM_NAME = os.getenv("MAIL_FROM_NAME", "AI Meeting Tracker")
+
+    # Shared secret for POST /jobs/reminders (called by a free external cron). Unset = endpoint disabled.
+    CRON_SECRET = os.getenv("CRON_SECRET")
+
+    # In-memory rate limiting (set RATE_LIMIT_ENABLED=0 to switch off, e.g. in tests).
+    RATE_LIMIT_ENABLED = os.getenv("RATE_LIMIT_ENABLED", "1") != "0"
+
 
 for _name in ("MONGO_URI", "GROQ_API_KEY", "JWT_SECRET"):
     if not getattr(Config, _name):

@@ -5,12 +5,18 @@ from flask import Blueprint, jsonify, request, g, Response
 from database.db import actions_collection, meetings_collection
 from bson.objectid import ObjectId
 from bson.errors import InvalidId
-from middleware.auth_middleware import login_required
-from utils.dates import is_overdue
+from middleware.auth_middleware import require_perm
+from services import activity
+from services.notify import notify_here
+from services.workspace_service import workspace_members, member_ids
+from utils.access import action_scope, meeting_scope
+from datetime import date
+from utils.dates import is_overdue, parse_deadline
+from utils.rbac import can
 
 action_bp = Blueprint("actions", __name__)
 
-ALLOWED_FIELDS = {"status", "priority", "deadline", "owner", "task"}
+MANAGER_FIELDS = {"status", "priority", "deadline", "owner", "task", "assignee_id"}
 STATUSES = ("Pending", "In Progress", "Done")
 PRIORITIES = ("High", "Medium", "Low")
 
@@ -33,29 +39,60 @@ def _validate(changes):
 
 
 def _titles():
+    # titles are not sensitive; the link is only offered when the meeting is visible
     return {
         str(m["_id"]): m.get("title")
-        for m in meetings_collection.find({"user_email": g.user_email}, {"title": 1})
+        for m in meetings_collection.find({"workspace_id": g.workspace_id}, {"title": 1})
     }
 
 
+def _resolve_assignee(changes):
+    """Validate assignee_id and keep the display `owner` in sync. Returns error or None."""
+    if "assignee_id" not in changes:
+        return None
+    aid = changes["assignee_id"]
+    if aid in (None, ""):
+        changes["assignee_id"] = None
+        return None
+    members = {m["user_id"]: m for m in workspace_members(g.workspace_id)}
+    if aid not in members:
+        return "assignee must be a member of your workspace"
+    if members[aid]["role"] == "viewer":
+        return "viewers cannot be assigned tasks"
+    changes["owner"] = members[aid]["name"]
+    return None
+
+
 @action_bp.route("", methods=["GET"])
-@login_required
+@require_perm("action.read")
 def get_actions():
 
-    actions = list(actions_collection.find({"user_email": g.user_email}).sort("_id", -1))
+    query = action_scope()
+    if request.args.get("mine") in ("1", "true"):
+        query["assignee_id"] = g.user_id   # "My Tasks": only what is assigned to me, whatever my role
+    actions = list(actions_collection.find(query).sort("_id", -1))
     titles = _titles()
+    names = {m["user_id"]: m["name"] for m in workspace_members(g.workspace_id)}
+
+    if g.role in ("member", "viewer"):
+        visible = {str(m["_id"]) for m in meetings_collection.find(meeting_scope(), {"_id": 1})}
+    else:
+        visible = None
 
     for a in actions:
         a["_id"] = str(a["_id"])
         a["meeting_title"] = titles.get(a.get("meeting_id"))
+        a["meeting_accessible"] = visible is None or a.get("meeting_id") in visible
+        a["assignee_name"] = names.get(a.get("assignee_id"))
         a["overdue"] = is_overdue(a)
+        d = parse_deadline(a.get("deadline"))
+        a["due_in_days"] = (d - date.today()).days if d else None
 
     return jsonify(actions)
 
 
 @action_bp.route("", methods=["POST"])
-@login_required
+@require_perm("action.create")
 def create_action():
 
     data = request.get_json(silent=True) or {}
@@ -64,25 +101,36 @@ def create_action():
     if not task:
         return {"error": "Task is required"}, 400
 
+    extra = {"assignee_id": data.get("assignee_id"), "owner": data.get("owner", "")}
+    err = _resolve_assignee(extra)
+    if err:
+        return {"error": err}, 400
+
     doc = {
         "task": task,
-        "owner": data.get("owner", ""),
+        "owner": extra["owner"],
+        "assignee_id": extra["assignee_id"],
         "priority": data.get("priority") if data.get("priority") in PRIORITIES else "Medium",
         "deadline": data.get("deadline", ""),
         "status": "Pending",
         "meeting_id": data.get("meeting_id"),
-        "user_email": g.user_email,
+        "workspace_id": g.workspace_id,
+        "created_by": g.user_id,
         "created_at": datetime.now(timezone.utc).isoformat(),
     }
 
     result = actions_collection.insert_one(doc)
     doc["_id"] = str(result.inserted_id)
+    activity.log("created", "action", doc["_id"], after={"task": task, "assignee_id": doc["assignee_id"]}, label=task)
+    if doc["assignee_id"]:
+        notify_here(doc["assignee_id"], "task_assigned", "New task assigned to you",
+                    f"{task}\nDue: {doc['deadline'] or 'no deadline'}")
 
     return jsonify(doc), 201
 
 
 @action_bp.route("/export", methods=["GET"])
-@login_required
+@require_perm("action.read")
 def export_actions():
 
     titles = _titles()
@@ -90,7 +138,7 @@ def export_actions():
     writer = csv.writer(buf)
     writer.writerow(["Task", "Owner", "Priority", "Deadline", "Status", "Meeting"])
 
-    for a in actions_collection.find({"user_email": g.user_email}).sort("_id", -1):
+    for a in actions_collection.find(action_scope()).sort("_id", -1):
         writer.writerow([
             a.get("task"), a.get("owner"), a.get("priority"), a.get("deadline"),
             a.get("status"), titles.get(a.get("meeting_id"), ""),
@@ -104,47 +152,76 @@ def export_actions():
 
 
 @action_bp.route("/<id>", methods=["PATCH"])
-@login_required
+@require_perm("action.status")
 def update_action(id):
 
     data = request.get_json(silent=True) or {}
-    changes = {k: v for k, v in data.items() if k in ALLOWED_FIELDS}
+    changes = {k: v for k, v in data.items() if k in MANAGER_FIELDS}
 
     if not changes:
         return {"error": "Nothing to update"}, 400
-
-    problem = _validate(changes)
-    if problem:
-        return {"error": problem}, 400
 
     oid = _oid(id)
     if not oid:
         return {"error": "Invalid id"}, 400
 
-    if changes.get("status") == "Done":
-        changes["completed_at"] = datetime.now(timezone.utc).isoformat()
-
-    result = actions_collection.update_one(
-        {"_id": oid, "user_email": g.user_email}, {"$set": changes}
-    )
-
-    if result.matched_count == 0:
+    # action_scope() already limits a member to tasks assigned to them (others look like 404)
+    action = actions_collection.find_one({**action_scope(), "_id": oid})
+    if not action:
         return {"error": "Action not found"}, 404
+
+    if not can(g.role, "action.edit"):
+        # members may change the status of their own task, nothing else
+        if set(changes) != {"status"}:
+            return {"error": "You can only update the status of your own tasks"}, 403
+        if action.get("status") == "Done" and changes["status"] != "Done":
+            return {"error": "Only a manager can reopen a completed task"}, 403
+
+    problem = _validate(changes) or _resolve_assignee(changes)
+    if problem:
+        return {"error": problem}, 400
+
+    update = {"$set": changes}
+    if "status" in changes and changes["status"] != action.get("status"):
+        if changes["status"] == "Done":
+            changes["completed_at"] = datetime.now(timezone.utc).isoformat()
+        else:
+            update["$unset"] = {"completed_at": ""}
+
+    actions_collection.update_one({"_id": oid}, update)
+
+    before = {k: action.get(k) for k in changes if k != "completed_at"}
+    after = {k: v for k, v in changes.items() if k != "completed_at"}
+    if before != after:
+        verb = "status_changed" if set(after) == {"status"} else "updated"
+        activity.log(verb, "action", id, before=before, after=after, label=action.get("task"))
+
+    new_assignee = changes.get("assignee_id")
+    if new_assignee and new_assignee != action.get("assignee_id"):
+        notify_here(new_assignee, "task_assigned", "New task assigned to you", action.get("task", ""))
+
+    if "status" in changes and changes["status"] != action.get("status"):
+        if changes["status"] == "Done":
+            notify_here(action.get("created_by"), "task_done", f"{g.user_name} completed a task", action.get("task", ""), link="/actions")
+        elif action.get("status") == "Done":
+            notify_here(action.get("assignee_id"), "task_reopened", f"{g.user_name} reopened a task", action.get("task", ""))
 
     return {"message": "updated"}
 
 
 @action_bp.route("/<id>", methods=["DELETE"])
-@login_required
+@require_perm("action.delete")
 def delete_action(id):
 
     oid = _oid(id)
     if not oid:
         return {"error": "Invalid id"}, 400
 
-    result = actions_collection.delete_one({"_id": oid, "user_email": g.user_email})
+    existing = actions_collection.find_one({**action_scope(), "_id": oid})
+    result = actions_collection.delete_one({**action_scope(), "_id": oid})
 
     if result.deleted_count == 0:
         return {"error": "Action not found"}, 404
 
+    activity.log("deleted", "action", id, label=(existing or {}).get("task"))
     return {"message": "deleted"}

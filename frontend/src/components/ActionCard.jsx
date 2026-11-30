@@ -4,18 +4,21 @@ import { CalendarDays, User, Trash2, AlertTriangle } from "lucide-react"
 import API from "../api/api"
 import { useToast } from "./fx/Toast"
 import { badgeCls, priorityStyles, statusStyles, btnPrimary, errorMessage } from "../lib/ui"
+import useUser from "../hooks/useUser"
+import { isManagerUp } from "../lib/roles"
 
 const STATUSES = ["Pending", "In Progress", "Done"]
 const PRIORITIES = ["High", "Medium", "Low"]
 
-export default function ActionCard({ action, refresh, index = 0, draggable = false, compact = false }) {
+export default function ActionCard({ action, refresh, index = 0, draggable = false, compact = false, members = [] }) {
 
   const toast = useToast()
-  const [owner, setOwner] = useState(action.owner || "")
+  const [user] = useUser()
+  const manage = isManagerUp(user?.role)   // members: status only (the server enforces this too)
   const [deadline, setDeadline] = useState(action.deadline || "")
   const [saving, setSaving] = useState(false)
 
-  const changed = owner !== (action.owner || "") || deadline !== (action.deadline || "")
+  const changed = deadline !== (action.deadline || "")
 
   const update = async (payload, msg = "Saved") => {
 
@@ -68,7 +71,7 @@ export default function ActionCard({ action, refresh, index = 0, draggable = fal
 
         <select
           value={action.priority || "Medium"}
-          disabled={saving}
+          disabled={saving || !manage}
           onChange={(e) => update({ priority: e.target.value }, "Priority updated")}
           className={`${badgeCls} cursor-pointer appearance-none border-0 outline-none ${priorityStyles[action.priority] || priorityStyles.Low}`}
           aria-label="Priority"
@@ -84,36 +87,55 @@ export default function ActionCard({ action, refresh, index = 0, draggable = fal
           <span className={`${badgeCls} bg-red-500/15 text-red-300 ring-red-400/30`}><AlertTriangle size={11} className="mr-1" />Overdue</span>
         )}
 
-        <button onClick={remove} aria-label="Delete action" className="ml-auto text-emerald-100/30 transition hover:text-red-300">
-          <Trash2 size={15} />
-        </button>
+        {manage && (
+          <button onClick={remove} aria-label="Delete action" className="ml-auto text-emerald-100/30 transition hover:text-red-300">
+            <Trash2 size={15} />
+          </button>
+        )}
 
       </div>
 
       <h3 className="mb-3 text-sm font-semibold leading-snug text-emerald-50">{action.task}</h3>
 
       {action.meeting_title && action.meeting_id && (
-        <Link to={`/meetings/${action.meeting_id}`} className="mb-3 truncate text-xs text-emerald-300/70 hover:text-emerald-300">
-          from {action.meeting_title}
-        </Link>
+        action.meeting_accessible === false
+          ? <span className="mb-3 truncate text-xs text-emerald-100/40">from {action.meeting_title}</span>
+          : <Link to={`/meetings/${action.meeting_id}`} className="mb-3 truncate text-xs text-emerald-300/70 hover:text-emerald-300">from {action.meeting_title}</Link>
       )}
 
       <div className="space-y-2">
 
-        <label className="flex items-center gap-2">
-          <User size={13} className="shrink-0 text-emerald-100/40" />
-          <input value={owner} onChange={(e) => setOwner(e.target.value)} placeholder="Unassigned" className="field-input !py-1.5 !text-xs" />
-        </label>
+        {manage ? (
+          <>
+            <label className="flex items-center gap-2">
+              <User size={13} className="shrink-0 text-emerald-100/40" />
+              <select value={action.assignee_id || ""} disabled={saving} aria-label="Assignee"
+                onChange={(e) => update({ assignee_id: e.target.value || null }, e.target.value ? "Assigned" : "Unassigned")}
+                className="field-input !py-1.5 !text-xs">
+                <option value="">Unassigned</option>
+                {members.filter(m => m.role !== "viewer").map(m => <option key={m.user_id} value={m.user_id}>{m.name}</option>)}
+              </select>
+            </label>
+            {!action.assignee_id && action.owner && (
+              <p className="pl-5 text-[11px] text-amber-300/80">AI heard &ldquo;{action.owner}&rdquo; but could not match a team member. Pick one above.</p>
+            )}
 
-        <label className="flex items-center gap-2">
-          <CalendarDays size={13} className="shrink-0 text-emerald-100/40" />
-          <input value={deadline} onChange={(e) => setDeadline(e.target.value)} placeholder="No deadline (e.g. 2026-12-01)" className="field-input !py-1.5 !text-xs" />
-        </label>
+            <label className="flex items-center gap-2">
+              <CalendarDays size={13} className="shrink-0 text-emerald-100/40" />
+              <input value={deadline} onChange={(e) => setDeadline(e.target.value)} placeholder="No deadline (e.g. 2026-12-01)" className="field-input !py-1.5 !text-xs" />
+            </label>
 
-        {changed && (
-          <button onClick={() => update({ owner, deadline })} disabled={saving} className={`${btnPrimary} w-full py-1.5`}>
-            Save changes
-          </button>
+            {changed && (
+              <button onClick={() => update({ deadline })} disabled={saving} className={`${btnPrimary} w-full py-1.5`}>
+                Save changes
+              </button>
+            )}
+          </>
+        ) : (
+          <>
+            <p className="flex items-center gap-2 text-xs text-emerald-100/70"><User size={13} className="shrink-0 text-emerald-100/40" />{action.assignee_name || action.owner || "Unassigned"}</p>
+            <p className="flex items-center gap-2 text-xs text-emerald-100/70"><CalendarDays size={13} className="shrink-0 text-emerald-100/40" />{action.deadline || "No deadline"}</p>
+          </>
         )}
 
       </div>
@@ -124,8 +146,9 @@ export default function ActionCard({ action, refresh, index = 0, draggable = fal
             <button
               key={s}
               onClick={() => s !== action.status && update({ status: s }, `Moved to ${s}`)}
-              disabled={saving}
-              className={`flex-1 rounded-lg px-2 py-1.5 text-xs font-medium transition ${
+              disabled={saving || (!manage && action.status === "Done" && s !== action.status)}
+              title={!manage && action.status === "Done" && s !== action.status ? "Only a manager can reopen a completed task" : undefined}
+              className={`flex-1 rounded-lg px-2 py-1.5 text-xs font-medium transition disabled:cursor-not-allowed disabled:opacity-40 ${
                 action.status === s ? "bg-emerald-400/15 text-emerald-200 shadow-[inset_0_0_0_1px_rgba(52,211,153,0.25)]" : "text-emerald-100/45 hover:text-emerald-100"
               }`}
             >

@@ -1,5 +1,6 @@
 import json
 import os
+from datetime import date
 from groq import Groq
 from dotenv import load_dotenv
 
@@ -26,7 +27,12 @@ def _json_from(text):
 
 def process_meeting_notes(notes):
 
+    today = date.today()
     prompt = f"""
+Today's date is {today.isoformat()} ({today.strftime('%A')}). Resolve every relative or partial date
+("Friday", "next week", "10 December") against today's date and never return a date in the past
+unless the notes clearly refer to the past.
+
 Analyze the following meeting notes.
 
 Return JSON only in this format:

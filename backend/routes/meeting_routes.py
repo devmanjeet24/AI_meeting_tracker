@@ -1,15 +1,20 @@
 import re
 from datetime import datetime, timezone
 from flask import Blueprint, request, jsonify, g, Response
-from database.db import meetings_collection, actions_collection
+from database.db import meetings_collection, actions_collection, users_collection
 from services.ai_service import process_meeting_notes, ask_about_meeting
-from middleware.auth_middleware import login_required
+from services.workspace_service import workspace_members, member_ids
+from services import activity
+from services.notify import notify_here
+from middleware.auth_middleware import require_perm
+from utils.access import meeting_scope
+from utils.ratelimit import rate_limit
 from bson.objectid import ObjectId
 from bson.errors import InvalidId
 
 meeting_bp = Blueprint("meeting", __name__)
 
-EDITABLE = {"title", "type", "participants", "tags", "pinned", "notes", "summary", "decisions"}
+EDITABLE = {"title", "type", "participants", "tags", "pinned", "notes", "summary", "decisions", "attendee_ids"}
 
 
 def _now():
@@ -28,11 +33,12 @@ def _serialize(doc):
     return doc
 
 
-def _get_owned(meeting_id):
+def _get_visible(meeting_id):
+    """The meeting only if it is in this workspace AND this role may see it."""
     oid = _oid(meeting_id)
     if not oid:
         return None
-    return meetings_collection.find_one({"_id": oid, "user_email": g.user_email})
+    return meetings_collection.find_one({**meeting_scope(), "_id": oid})
 
 
 def _clean_list(value):
@@ -41,24 +47,72 @@ def _clean_list(value):
     return [str(v).strip() for v in value if str(v).strip()]
 
 
+def _clean_attendees(value):
+    """Keep only ids of real members of this workspace. Returns (ids, error)."""
+    ids = _clean_list(value)
+    valid = member_ids(g.workspace_id)
+    bad = [i for i in ids if i not in valid]
+    if bad:
+        return None, "attendee_ids must be members of your workspace"
+    return list(dict.fromkeys(ids)), None
+
+
+def _match_assignee(owner_name, members):
+    """Exact (case-insensitive) match of the AI's owner name to a member's full name or email.
+    Anything fuzzier is left unassigned for a person to choose: never guess who gets a task."""
+    n = (owner_name or "").strip().lower()
+    if not n:
+        return None
+    hits = [m for m in members if m["name"].strip().lower() == n or m["email"].lower() == n]
+    return hits[0]["user_id"] if len(hits) == 1 else None
+
+
+def _notify_attendees(ids, meeting_id, title):
+    for uid in ids:
+        notify_here(uid, "meeting_added", "You were added to a meeting", title or "Untitled meeting", link=f"/meetings/{meeting_id}")
+
+
 def _save_actions(items, meeting_id):
+    members = workspace_members(g.workspace_id)
     for a in items or []:
         if not isinstance(a, dict) or not a.get("task"):
             continue
+        assignee = _match_assignee(a.get("owner"), members)
         actions_collection.insert_one({
             "task": a.get("task", ""),
             "owner": a.get("owner", ""),
+            "assignee_id": assignee,
             "priority": a.get("priority") if a.get("priority") in ("High", "Medium", "Low") else "Medium",
             "deadline": a.get("deadline", ""),
             "status": "Pending",
             "meeting_id": meeting_id,
-            "user_email": g.user_email,
+            "workspace_id": g.workspace_id,
+            "created_by": g.user_id,
             "created_at": _now(),
         })
+        if assignee:
+            notify_here(assignee, "task_assigned", "New task assigned to you", a.get("task", ""))
+
+
+def _new_meeting_doc(data, attendee_ids, extra=None):
+    doc = {
+        "title": data.get("title"),
+        "notes": data.get("notes"),
+        "participants": _clean_list(data.get("participants")),
+        "tags": _clean_list(data.get("tags")),
+        "type": data.get("type"),
+        "pinned": False,
+        "workspace_id": g.workspace_id,
+        "organizer_id": g.user_id,
+        "attendee_ids": attendee_ids,
+        "created_at": _now(),
+    }
+    doc.update(extra or {})
+    return doc
 
 
 @meeting_bp.route("/create", methods=["POST"])
-@login_required
+@require_perm("meeting.create")
 def create_meeting():
 
     data = request.get_json(silent=True) or {}
@@ -66,25 +120,22 @@ def create_meeting():
     if not data.get("title") or not data.get("notes"):
         return {"error": "title and notes are required"}, 400
 
-    meeting = {
-        "title": data["title"],
-        "notes": data["notes"],
-        "participants": _clean_list(data.get("participants")),
-        "tags": _clean_list(data.get("tags")),
-        "type": data.get("type"),
-        "pinned": False,
-        "user_email": g.user_email,
-        "created_at": _now(),
-    }
+    attendees, err = _clean_attendees(data.get("attendee_ids"))
+    if err:
+        return {"error": err}, 400
 
+    meeting = _new_meeting_doc(data, attendees)
     result = meetings_collection.insert_one(meeting)
     meeting["_id"] = str(result.inserted_id)
+    activity.log("created", "meeting", meeting["_id"], after={"title": meeting["title"]}, label=meeting["title"])
+    _notify_attendees(attendees, meeting["_id"], meeting["title"])
 
     return jsonify(meeting)
 
 
 @meeting_bp.route("/process", methods=["POST"])
-@login_required
+@require_perm("meeting.create")
+@rate_limit("ai", 20, per_user=True)
 def process_meeting():
 
     data = request.get_json(silent=True) or {}
@@ -93,32 +144,30 @@ def process_meeting():
     if not notes:
         return {"error": "notes are required"}, 400
 
+    attendees, err = _clean_attendees(data.get("attendee_ids"))
+    if err:
+        return {"error": err}, 400
+
     ai_result = process_meeting_notes(notes)
 
     if ai_result is None:
         return {"error": "AI processing failed, please try again"}, 502
 
-    meeting_data = {
-        "title": data.get("title"),
-        "notes": notes,
-        "participants": _clean_list(data.get("participants")),
-        "tags": _clean_list(data.get("tags")),
-        "type": data.get("type"),
-        "pinned": False,
+    meeting_data = _new_meeting_doc({**data, "notes": notes}, attendees, {
         "summary": ai_result.get("summary"),
         "decisions": ai_result.get("decisions", []),
         "topics": ai_result.get("topics", []),
         "sentiment": ai_result.get("sentiment"),
         "risks": ai_result.get("risks", []),
         "follow_up_email": ai_result.get("follow_up_email"),
-        "user_email": g.user_email,
-        "created_at": _now(),
-    }
+    })
 
     result = meetings_collection.insert_one(meeting_data)
     meeting_id = str(result.inserted_id)
 
     _save_actions(ai_result.get("action_items"), meeting_id)
+    activity.log("created", "meeting", meeting_id, after={"title": meeting_data["title"]}, label=meeting_data["title"])
+    _notify_attendees(attendees, meeting_id, meeting_data["title"])
 
     return jsonify({
         "meeting_id": meeting_id,
@@ -129,15 +178,17 @@ def process_meeting():
 
 
 @meeting_bp.route("", methods=["GET"])
-@login_required
+@require_perm("meeting.read")
 def get_meetings():
 
-    query = {"user_email": g.user_email}
+    query = meeting_scope()
 
     q = request.args.get("q", "").strip()
     if q:
         rx = {"$regex": re.escape(q), "$options": "i"}
-        query["$or"] = [{"title": rx}, {"summary": rx}, {"notes": rx}, {"tags": rx}, {"participants": rx}]
+        search = [{"title": rx}, {"summary": rx}, {"notes": rx}, {"tags": rx}, {"participants": rx}]
+        # keep the visibility $or intact: combine both with $and
+        query = {"$and": [query, {"$or": search}]}
 
     if request.args.get("type"):
         query["type"] = request.args["type"]
@@ -151,35 +202,34 @@ def get_meetings():
 
 
 @meeting_bp.route("/search", methods=["GET"])
-@login_required
+@require_perm("meeting.read")
 def search_meetings():
 
     keyword = request.args.get("q", "")
 
     meetings = list(meetings_collection.find({
-        "user_email": g.user_email,
-        "title": {"$regex": re.escape(keyword), "$options": "i"}
+        "$and": [meeting_scope(), {"title": {"$regex": re.escape(keyword), "$options": "i"}}]
     }).sort("_id", -1))
 
     return jsonify([_serialize(m) for m in meetings])
 
 
 @meeting_bp.route("/<meeting_id>", methods=["GET"])
-@login_required
+@require_perm("meeting.read")
 def get_meeting(meeting_id):
 
-    meeting = _get_owned(meeting_id)
+    meeting = _get_visible(meeting_id)
     if not meeting:
         return {"error": "Meeting not found"}, 404
 
-    actions = list(actions_collection.find({"meeting_id": meeting_id, "user_email": g.user_email}))
+    actions = list(actions_collection.find({"meeting_id": meeting_id, "workspace_id": g.workspace_id}))
     meeting["actions"] = [_serialize(a) for a in actions]
 
     return jsonify(_serialize(meeting))
 
 
 @meeting_bp.route("/<meeting_id>", methods=["PATCH"])
-@login_required
+@require_perm("meeting.edit")
 def update_meeting(meeting_id):
 
     data = request.get_json(silent=True) or {}
@@ -188,6 +238,11 @@ def update_meeting(meeting_id):
     for key in ("participants", "tags", "decisions"):
         if key in changes:
             changes[key] = _clean_list(changes[key])
+
+    if "attendee_ids" in changes:
+        changes["attendee_ids"], err = _clean_attendees(changes["attendee_ids"])
+        if err:
+            return {"error": err}, 400
 
     if "pinned" in changes:
         changes["pinned"] = bool(changes["pinned"])
@@ -202,21 +257,25 @@ def update_meeting(meeting_id):
     if not oid:
         return {"error": "Invalid id"}, 400
 
-    result = meetings_collection.update_one(
-        {"_id": oid, "user_email": g.user_email}, {"$set": changes}
-    )
+    existing = meetings_collection.find_one({**meeting_scope(), "_id": oid})
+    result = meetings_collection.update_one({**meeting_scope(), "_id": oid}, {"$set": changes})
 
     if result.matched_count == 0:
         return {"error": "Meeting not found"}, 404
+
+    if "attendee_ids" in changes and existing:
+        added = [u for u in changes["attendee_ids"] if u not in (existing.get("attendee_ids") or [])]
+        _notify_attendees(added, meeting_id, existing.get("title"))
 
     return {"message": "updated"}
 
 
 @meeting_bp.route("/<meeting_id>/regenerate", methods=["POST"])
-@login_required
+@require_perm("meeting.edit")
+@rate_limit("ai", 20, per_user=True)
 def regenerate(meeting_id):
 
-    meeting = _get_owned(meeting_id)
+    meeting = _get_visible(meeting_id)
     if not meeting:
         return {"error": "Meeting not found"}, 404
 
@@ -237,10 +296,11 @@ def regenerate(meeting_id):
 
 
 @meeting_bp.route("/<meeting_id>/ask", methods=["POST"])
-@login_required
+@require_perm("meeting.ask")
+@rate_limit("ai", 20, per_user=True)
 def ask(meeting_id):
 
-    meeting = _get_owned(meeting_id)
+    meeting = _get_visible(meeting_id)
     if not meeting:
         return {"error": "Meeting not found"}, 404
 
@@ -259,14 +319,14 @@ def ask(meeting_id):
 
 
 @meeting_bp.route("/<meeting_id>/export", methods=["GET"])
-@login_required
+@require_perm("meeting.read")
 def export_meeting(meeting_id):
 
-    meeting = _get_owned(meeting_id)
+    meeting = _get_visible(meeting_id)
     if not meeting:
         return {"error": "Meeting not found"}, 404
 
-    actions = list(actions_collection.find({"meeting_id": meeting_id, "user_email": g.user_email}))
+    actions = list(actions_collection.find({"meeting_id": meeting_id, "workspace_id": g.workspace_id}))
 
     lines = [f"# {meeting.get('title') or 'Untitled meeting'}", ""]
     lines.append(f"- **Date:** {meeting.get('created_at', '')[:10]}")
@@ -301,18 +361,20 @@ def export_meeting(meeting_id):
 
 
 @meeting_bp.route("/<meeting_id>", methods=["DELETE"])
-@login_required
+@require_perm("meeting.delete")
 def delete_meeting(meeting_id):
 
     oid = _oid(meeting_id)
     if not oid:
         return {"error": "Invalid id"}, 400
 
-    result = meetings_collection.delete_one({"_id": oid, "user_email": g.user_email})
+    existing = meetings_collection.find_one({**meeting_scope(), "_id": oid})
+    result = meetings_collection.delete_one({**meeting_scope(), "_id": oid})
 
     if result.deleted_count == 0:
         return {"error": "Meeting not found"}, 404
 
-    actions_collection.delete_many({"meeting_id": meeting_id, "user_email": g.user_email})
+    actions_collection.delete_many({"meeting_id": meeting_id, "workspace_id": g.workspace_id})
+    activity.log("deleted", "meeting", meeting_id, label=(existing or {}).get("title"))
 
     return jsonify({"message": "Meeting deleted successfully"})

@@ -8,6 +8,9 @@ import ProtectedRoute from "./routes/ProtectedRoute"
 import Meetings from "./pages/Meetings"
 import MeetingDetail from "./pages/MeetingDetail"
 import Profile from "./pages/Profile"
+import Team from "./pages/Team"
+import MyTasks from "./pages/MyTasks"
+import Activity from "./pages/Activity"
 
 export default function App(){
 
@@ -58,6 +61,12 @@ export default function App(){
 />
 
         <Route path="/meetings/:id" element={<ProtectedRoute><MeetingDetail/></ProtectedRoute>} />
+
+        <Route path="/my-tasks" element={<ProtectedRoute><MyTasks/></ProtectedRoute>} />
+
+        <Route path="/activity" element={<ProtectedRoute><Activity/></ProtectedRoute>} />
+
+        <Route path="/team" element={<ProtectedRoute><Team/></ProtectedRoute>} />
 
         <Route path="/profile" element={<ProtectedRoute><Profile/></ProtectedRoute>} />
 

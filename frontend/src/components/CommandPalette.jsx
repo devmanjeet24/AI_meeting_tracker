@@ -1,18 +1,24 @@
 import { useEffect, useMemo, useRef, useState } from "react"
 import { useNavigate } from "react-router-dom"
-import { LayoutDashboard, FilePlus2, ListTodo, History, UserCircle, CalendarCheck, Search } from "lucide-react"
+import { LayoutDashboard, FilePlus2, ListTodo, History, UserCircle, CalendarCheck, Search, Users, ListChecks, ScrollText } from "lucide-react"
 import API from "../api/api"
+import useUser from "../hooks/useUser"
+import { isManagerUp } from "../lib/roles"
 
 const PAGES = [
   { label: "Dashboard", to: "/dashboard", icon: LayoutDashboard },
-  { label: "New meeting", to: "/upload", icon: FilePlus2 },
+  { label: "New meeting", to: "/upload", icon: FilePlus2, managerOnly: true },
   { label: "Meeting history", to: "/meetings", icon: History },
+  { label: "My tasks", to: "/my-tasks", icon: ListChecks },
   { label: "Action items", to: "/actions", icon: ListTodo },
+  { label: "Team", to: "/team", icon: Users },
+  { label: "Activity", to: "/activity", icon: ScrollText, managerOnly: true },
   { label: "Profile & settings", to: "/profile", icon: UserCircle },
 ]
 
 export default function CommandPalette() {
   const navigate = useNavigate()
+  const [user] = useUser()
   const [open, setOpen] = useState(false)
   const [q, setQ] = useState("")
   const [meetings, setMeetings] = useState([])
@@ -39,13 +45,13 @@ export default function CommandPalette() {
 
   const items = useMemo(() => {
     const t = q.toLowerCase()
-    const pages = PAGES.filter((p) => p.label.toLowerCase().includes(t))
+    const pages = PAGES.filter((p) => (!p.managerOnly || !user || isManagerUp(user.role)) && p.label.toLowerCase().includes(t))
     const ms = meetings
       .filter((m) => !t || m.title?.toLowerCase().includes(t) || m.summary?.toLowerCase().includes(t))
       .slice(0, 6)
       .map((m) => ({ label: m.title || "Untitled meeting", to: `/meetings/${m._id}`, icon: CalendarCheck, hint: "Meeting" }))
     return [...pages, ...ms]
-  }, [q, meetings])
+  }, [q, meetings, user])
 
   const go = (item) => { if (item) { setOpen(false); navigate(item.to) } }
 

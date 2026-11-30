@@ -1,12 +1,12 @@
 from flask import Blueprint, request, jsonify
-from middleware.auth_middleware import login_required
+from middleware.auth_middleware import require_perm
 from utils.file_handler import read_uploaded_file
 
 upload_bp = Blueprint("upload", __name__)
 
 
 @upload_bp.route("/notes", methods=["POST"])
-@login_required
+@require_perm("meeting.create")
 def upload_notes():
 
     file = request.files.get("file")

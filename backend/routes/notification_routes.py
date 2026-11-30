@@ -1,0 +1,96 @@
+import hmac
+from datetime import date
+from bson.objectid import ObjectId
+from bson.errors import InvalidId
+from flask import Blueprint, jsonify, request, g
+from config import Config
+from database.db import notifications_collection, activity_collection, actions_collection
+from middleware.auth_middleware import login_required, require_perm
+from services.notify import notify
+from utils.dates import parse_deadline
+
+notifications_bp = Blueprint("notifications", __name__)
+activity_bp = Blueprint("activity", __name__)
+jobs_bp = Blueprint("jobs", __name__)
+
+
+# ---------- in-app notifications (each user sees only their own) ----------
+
+@notifications_bp.route("", methods=["GET"])
+@login_required
+def list_notifications():
+    items = list(notifications_collection.find({"user_id": g.user_id}).sort("_id", -1).limit(30))
+    for n in items:
+        n["_id"] = str(n["_id"])
+        n.pop("user_id", None)
+    unread = notifications_collection.count_documents({"user_id": g.user_id, "read": False})
+    return jsonify({"items": items, "unread": unread})
+
+
+@notifications_bp.route("/read-all", methods=["POST"])
+@login_required
+def read_all():
+    notifications_collection.update_many({"user_id": g.user_id, "read": False}, {"$set": {"read": True}})
+    return {"message": "ok"}
+
+
+@notifications_bp.route("/<nid>/read", methods=["POST"])
+@login_required
+def read_one(nid):
+    try:
+        oid = ObjectId(nid)
+    except (InvalidId, TypeError):
+        return {"error": "Invalid id"}, 400
+    r = notifications_collection.update_one({"_id": oid, "user_id": g.user_id}, {"$set": {"read": True}})
+    if r.matched_count == 0:
+        return {"error": "Not found"}, 404
+    return {"message": "ok"}
+
+
+# ---------- activity log (managers and above) ----------
+
+@activity_bp.route("", methods=["GET"])
+@require_perm("activity.view")
+def list_activity():
+    try:
+        limit = min(max(int(request.args.get("limit", 100)), 1), 200)
+    except ValueError:
+        limit = 100
+    rows = list(activity_collection.find({"workspace_id": g.workspace_id}).sort("_id", -1).limit(limit))
+    for r in rows:
+        r["_id"] = str(r["_id"])
+        r.pop("workspace_id", None)
+    return jsonify(rows)
+
+
+# ---------- reminders: called by a free external cron (Render free sleeps) ----------
+
+@jobs_bp.route("/reminders", methods=["POST"])
+def send_reminders():
+    secret = Config.CRON_SECRET
+    if not secret:
+        return {"error": "Reminders are disabled (CRON_SECRET not set)"}, 404
+    if not hmac.compare_digest(request.headers.get("X-Cron-Secret", ""), secret):
+        return {"error": "Unauthorized"}, 401
+
+    today = date.today()
+    sent = {"due_soon": 0, "overdue": 0}
+
+    # each (task, deadline) gets at most one "due soon" and one "overdue" reminder
+    for a in actions_collection.find({"status": {"$ne": "Done"}, "assignee_id": {"$ne": None}}):
+        d = parse_deadline(a.get("deadline"))
+        if not d:
+            continue
+        key = a["deadline"]
+        if d < today and a.get("reminded_overdue") != key:
+            kind, flag, title = "overdue", "reminded_overdue", "Task overdue"
+        elif 0 <= (d - today).days <= 1 and a.get("reminded_due") != key:
+            kind, flag, title = "due_soon", "reminded_due", "Task due soon"
+        else:
+            continue
+        actions_collection.update_one({"_id": a["_id"]}, {"$set": {flag: key}})
+        notify(a["assignee_id"], kind, title, f"{a.get('task')}\nDeadline: {key}",
+               workspace_id=a.get("workspace_id"))
+        sent[kind] += 1
+
+    return sent

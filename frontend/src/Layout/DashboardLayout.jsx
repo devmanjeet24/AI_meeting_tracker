@@ -3,6 +3,7 @@ import { Search } from "lucide-react"
 import AppSidebar from "../components/AppSidebar"
 import FloatingShapes from "../components/fx/FloatingShapes"
 import CommandPalette from "../components/CommandPalette"
+import NotificationBell from "../components/NotificationBell"
 import useUser from "../hooks/useUser"
 
 export default function DashboardLayout({ title, subtitle, actions, children }) {
@@ -36,6 +37,7 @@ export default function DashboardLayout({ title, subtitle, actions, children }) 
             </button>
 
             <div className="ml-auto flex items-center gap-3">
+              <NotificationBell />
               <span className="hidden text-sm text-emerald-100/60 sm:block">{user?.name}</span>
               <div className="flex h-9 w-9 items-center justify-center rounded-full bg-gradient-to-br from-emerald-300 to-emerald-600 text-sm font-semibold text-emerald-950">
                 {initial}

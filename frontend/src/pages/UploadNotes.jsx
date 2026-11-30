@@ -7,6 +7,11 @@ import Field from "../components/fx/Field"
 import Magnetic from "../components/fx/Magnetic"
 import { useToast } from "../components/fx/Toast"
 import { labelCls, btnPrimary, btnSecondary, errorBox, errorMessage } from "../lib/ui"
+import useUser from "../hooks/useUser"
+import { isManagerUp } from "../lib/roles"
+import AttendeePicker from "../components/AttendeePicker"
+import EmptyState from "../components/EmptyState"
+import { ShieldAlert } from "lucide-react"
 
 const TYPES = ["Standup", "Planning", "Review", "Retro", "1:1", "Client call"]
 
@@ -26,6 +31,11 @@ export default function UploadNotes(){
   const navigate = useNavigate()
   const toast = useToast()
   const fileRef = useRef(null)
+  const [user] = useUser()
+  const [members, setMembers] = useState([])
+  const [attendeeIds, setAttendeeIds] = useState([])
+
+  useEffect(() => { API.get("/workspace").then(r => setMembers(r.data.members)).catch(() => {}) }, [])
 
   const [title, setTitle] = useState("")
   const [type, setType] = useState("Standup")
@@ -86,7 +96,8 @@ export default function UploadNotes(){
         notes,
         participants: participants.split(",").map(p => p.trim()).filter(Boolean),
         tags: tags.split(",").map(p => p.trim().replace(/^#/, "")).filter(Boolean),
-        type
+        type,
+        attendee_ids: attendeeIds
       })
 
       toast("Meeting analysed")
@@ -99,6 +110,14 @@ export default function UploadNotes(){
 
     }
 
+  }
+
+  if (user && !isManagerUp(user.role)) {
+    return (
+      <DashboardLayout title="New meeting">
+        <EmptyState icon={ShieldAlert} title="Managers only" text="Your role cannot create meetings. Ask a manager or the owner to add one and include you as an attendee." actionLabel="Back to dashboard" actionTo="/dashboard" />
+      </DashboardLayout>
+    )
   }
 
   return (
@@ -124,6 +143,11 @@ export default function UploadNotes(){
                 </button>
               ))}
             </div>
+          </div>
+
+          <div className="sm:col-span-2">
+            <span className={labelCls}>Attendees (team members who can see this meeting)</span>
+            <AttendeePicker members={members} value={attendeeIds} onChange={setAttendeeIds} excludeId={user?.id} />
           </div>
 
           <div>

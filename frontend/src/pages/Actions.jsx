@@ -8,6 +8,8 @@ import EmptyState from "../components/EmptyState"
 import Field from "../components/fx/Field"
 import { useToast } from "../components/fx/Toast"
 import { btnPrimary, btnSecondary, errorBox, errorMessage } from "../lib/ui"
+import useUser from "../hooks/useUser"
+import { isManagerUp } from "../lib/roles"
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from "@/components/ui/dialog"
 
 const STATUSES = ["Pending", "In Progress", "Done"]
@@ -18,6 +20,9 @@ const COLUMN_TONE = { "Pending": "bg-amber-300", "In Progress": "bg-sky-300", "D
 export default function Actions(){
 
   const toast = useToast()
+  const [user] = useUser()
+  const manage = isManagerUp(user?.role)
+  const [members, setMembers] = useState([])
   const [actions, setActions] = useState([])
   const [filter, setFilter] = useState("All")
   const [priority, setPriority] = useState("All")
@@ -29,7 +34,7 @@ export default function Actions(){
   const [dragOver, setDragOver] = useState("")
 
   const [showAdd, setShowAdd] = useState(false)
-  const [form, setForm] = useState({ task: "", owner: "", priority: "Medium", deadline: "" })
+  const [form, setForm] = useState({ task: "", assignee_id: "", priority: "Medium", deadline: "" })
 
   const fetchActions = useCallback(async () => {
 
@@ -52,6 +57,7 @@ export default function Actions(){
   }, [])
 
   useEffect(() => { fetchActions() }, [fetchActions])
+  useEffect(() => { API.get("/workspace").then(r => setMembers(r.data.members)).catch(() => {}) }, [])
 
   const changeView = (v) => { setView(v); localStorage.setItem("actions-view", v) }
 
@@ -102,8 +108,8 @@ export default function Actions(){
     if (!form.task.trim()) return
 
     try {
-      await API.post("/actions", form)
-      setForm({ task: "", owner: "", priority: "Medium", deadline: "" })
+      await API.post("/actions", { ...form, assignee_id: form.assignee_id || null })
+      setForm({ task: "", assignee_id: "", priority: "Medium", deadline: "" })
       setShowAdd(false)
       toast("Action added")
       fetchActions()
@@ -131,11 +137,11 @@ export default function Actions(){
 
     <DashboardLayout
       title="Action items"
-      subtitle="Drag tasks across the board or switch to a list."
+      subtitle={manage ? "Assign tasks to your team and track progress." : "Tasks assigned to you. Move them as you work."}
       actions={
         <div className="flex gap-2">
           <button onClick={exportCsv} className={btnSecondary}><Download size={15} /> CSV</button>
-          <button onClick={() => setShowAdd(true)} className={btnPrimary}><Plus size={16} /> New action</button>
+          {manage && <button onClick={() => setShowAdd(true)} className={btnPrimary}><Plus size={16} /> New action</button>}
         </div>
       }
     >
@@ -185,7 +191,7 @@ export default function Actions(){
           </div>
 
           {actions.length === 0 ? (
-            <EmptyState icon={ListTodo} title="No action items yet" text="Create a meeting and the AI will extract action items, or add one manually." actionLabel="Create a meeting" actionTo="/upload" />
+            <EmptyState icon={ListTodo} title="No action items yet" text={manage ? "Create a meeting and the AI will extract action items, or add one manually." : "Nothing is assigned to you right now."} actionLabel={manage ? "Create a meeting" : undefined} actionTo={manage ? "/upload" : undefined} />
           ) : view === "board" ? (
 
             <div className="grid gap-4 lg:grid-cols-3">
@@ -203,7 +209,7 @@ export default function Actions(){
                       <span className="ml-auto rounded-full bg-white/10 px-2 text-xs text-emerald-100/60">{col.length}</span>
                     </div>
                     <div className="space-y-3">
-                      {col.map((a, i) => <ActionCard key={a._id} action={a} refresh={fetchActions} index={Math.min(i, 8)} draggable compact />)}
+                      {col.map((a, i) => <ActionCard key={a._id} action={a} refresh={fetchActions} index={Math.min(i, 8)} draggable={manage || a.status !== "Done"} compact members={members} />)}
                       {col.length === 0 && <p className="px-2 py-8 text-center text-xs text-emerald-100/30">Drop tasks here</p>}
                     </div>
                   </div>
@@ -215,7 +221,7 @@ export default function Actions(){
             <EmptyState icon={ListTodo} title="No matching items" text="Try changing the filters." />
           ) : (
             <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3">
-              {visible.map((a, i) => <ActionCard key={a._id} action={a} refresh={fetchActions} index={Math.min(i, 12)} />)}
+              {visible.map((a, i) => <ActionCard key={a._id} action={a} refresh={fetchActions} index={Math.min(i, 12)} members={members} />)}
             </div>
           )}
 
@@ -229,7 +235,10 @@ export default function Actions(){
             <DialogHeader><DialogTitle>New action item</DialogTitle></DialogHeader>
             <Field placeholder="What needs to be done?" value={form.task} onChange={(e) => setForm({ ...form, task: e.target.value })} autoFocus />
             <div className="grid grid-cols-2 gap-3">
-              <Field placeholder="Owner" value={form.owner} onChange={(e) => setForm({ ...form, owner: e.target.value })} />
+              <Field as="select" value={form.assignee_id} onChange={(e) => setForm({ ...form, assignee_id: e.target.value })} aria-label="Assignee">
+                <option value="">Unassigned</option>
+                {members.filter(m => m.role !== "viewer").map(m => <option key={m.user_id} value={m.user_id}>{m.name}</option>)}
+              </Field>
               <Field type="date" value={form.deadline} onChange={(e) => setForm({ ...form, deadline: e.target.value })} />
             </div>
             <Field as="select" value={form.priority} onChange={(e) => setForm({ ...form, priority: e.target.value })}>

@@ -6,6 +6,7 @@ import Field from "../components/fx/Field"
 import { useToast } from "../components/fx/Toast"
 import useUser from "../hooks/useUser"
 import { btnPrimary, btnSecondary, labelCls, errorBox, errorMessage } from "../lib/ui"
+import { ROLE_LABEL } from "../lib/roles"
 
 export default function Profile() {
 
@@ -25,6 +26,19 @@ export default function Profile() {
       setUser({ ...user, name: name.trim() })
       toast("Profile updated")
     } catch (err) { toast(errorMessage(err, "Could not update profile."), "error") }
+  }
+
+  const toggleEmails = async (e) => {
+    const value = e.target.checked
+    const before = user
+    setUser({ ...user, email_notifications: value })   // optimistic: flips instantly, reverts on failure
+    try {
+      await API.patch("/auth/me", { email_notifications: value })
+      toast(value ? "Email notifications on" : "Email notifications off")
+    } catch (err) {
+      setUser(before)
+      toast(errorMessage(err, "Could not save."), "error")
+    }
   }
 
   const changePassword = async (e) => {
@@ -51,10 +65,20 @@ export default function Profile() {
             <label className={labelCls}>Email</label>
             <input value={user?.email || ""} disabled className="field-input opacity-60" />
           </div>
+          {user?.role && (
+            <div>
+              <label className={labelCls}>Workspace and role</label>
+              <input value={`${user.workspace?.name || ""} · ${ROLE_LABEL[user.role] || user.role}`} disabled className="field-input opacity-60" />
+            </div>
+          )}
           <div>
             <label htmlFor="pname" className={labelCls}>Full name</label>
             <Field id="pname" value={name} onChange={(e) => setName(e.target.value)} required />
           </div>
+          <label className="flex cursor-pointer items-center gap-3 text-sm text-emerald-100/75">
+            <input type="checkbox" checked={user?.email_notifications !== false} onChange={toggleEmails} className="h-4 w-4 accent-emerald-400" />
+            Email me about assignments and reminders
+          </label>
           <button className={btnPrimary}><Save size={15} /> Save</button>
         </form>
 

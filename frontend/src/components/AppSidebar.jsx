@@ -1,19 +1,27 @@
 import { NavLink, useNavigate } from "react-router-dom"
 import { Sidebar, SidebarContent, SidebarFooter } from "@/components/ui/sidebar"
-import { LayoutDashboard, FilePlus2, ListTodo, History, LogOut, UserCircle } from "lucide-react"
+import { LayoutDashboard, FilePlus2, ListTodo, History, LogOut, UserCircle, Users, ListChecks, ScrollText } from "lucide-react"
 import Logo from "./Logo"
+import useUser from "../hooks/useUser"
+import { isManagerUp, ROLE_LABEL, ROLE_STYLE } from "../lib/roles"
+import { badgeCls } from "../lib/ui"
 
 const links = [
   { to: "/dashboard", label: "Dashboard", icon: LayoutDashboard },
-  { to: "/upload", label: "New Meeting", icon: FilePlus2 },
+  { to: "/upload", label: "New Meeting", icon: FilePlus2, managerOnly: true },
   { to: "/meetings", label: "Meeting History", icon: History },
+  { to: "/my-tasks", label: "My Tasks", icon: ListChecks },
   { to: "/actions", label: "Action Items", icon: ListTodo },
+  { to: "/team", label: "Team", icon: Users },
+  { to: "/activity", label: "Activity", icon: ScrollText, managerOnly: true },
   { to: "/profile", label: "Profile", icon: UserCircle },
 ]
 
 export default function AppSidebar() {
 
   const navigate = useNavigate()
+  const [user] = useUser()
+  const visibleLinks = links.filter(l => !l.managerOnly || !user || isManagerUp(user.role))
 
   const logout = () => {
     localStorage.removeItem("token")
@@ -29,9 +37,16 @@ export default function AppSidebar() {
 
         <div className="mb-8 px-2"><Logo /></div>
 
+        {/* only leadership roles get a badge; members see nothing */}
+        {isManagerUp(user?.role) && (
+          <div className="-mt-4 mb-6 px-2">
+            <span className={`${badgeCls} ${ROLE_STYLE[user.role]}`}>{ROLE_LABEL[user.role]}</span>
+          </div>
+        )}
+
         <nav className="flex flex-col gap-1">
 
-          {links.map(({ to, label, icon: Icon }) => (
+          {visibleLinks.map(({ to, label, icon: Icon }) => (
             <NavLink
               key={to}
               to={to}

@@ -1,6 +1,6 @@
 import { useForm } from "react-hook-form"
 import { useNavigate, useLocation } from "react-router-dom"
-import { useState, useRef } from "react"
+import { useState, useRef, useEffect } from "react"
 import { ArrowRight, Eye, EyeOff } from "lucide-react"
 import API from "../api/api"
 import AuthLayout from "../components/AuthLayout"
@@ -18,7 +18,10 @@ export default function Auth() {
   const btnRef = useRef(null)
 
   const [mode, setMode] = useState(location.pathname === "/register" ? "register" : "login")
-  const { register, handleSubmit, getValues } = useForm({ defaultValues: { name: "", email: "", password: "" } })
+  const inviteToken = new URLSearchParams(location.search).get("invite")
+  const [invite, setInvite] = useState(null)
+  const [inviteError, setInviteError] = useState("")
+  const { register, handleSubmit, getValues, setValue } = useForm({ defaultValues: { name: "", email: "", password: "" } })
 
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState("")
@@ -28,10 +31,18 @@ export default function Auth() {
 
   const isLogin = mode === "login"
 
+  // Opened from an invite link: show who invited you and lock the email to the invited address.
+  useEffect(() => {
+    if (!inviteToken) return
+    API.get(`/auth/invite/${inviteToken}`)
+      .then((r) => { setInvite(r.data); setMode("register"); setValue("email", r.data.email) })
+      .catch(() => setInviteError("This invite link is invalid or has expired. Ask for a new one."))
+  }, [inviteToken, setValue])
+
   const switchMode = (next) => {
     if (next === mode || loading) return
     setMode(next); setError(""); setNotice("")
-    navigate(next === "login" ? "/" : "/register", { replace: true })
+    navigate((next === "login" ? "/" : "/register") + location.search, { replace: true })
   }
 
   const onSubmit = async (data) => {
@@ -46,16 +57,27 @@ export default function Auth() {
         const res = await API.post("/auth/login", { email: data.email, password: data.password })
         localStorage.setItem("token", res.data.token)
 
+        if (inviteToken && invite) {
+          // existing account opened an invite link: join the team before entering the app
+          try { await API.post("/workspace/invites/accept", { token: inviteToken }) }
+          catch (e) {
+            localStorage.removeItem("token")
+            setError(errorMessage(e, "Could not join the team with this invite."))
+            setLoading(false)
+            return
+          }
+        }
+
         const r = btnRef.current?.getBoundingClientRect()
         setOrigin(r ? { x: r.left + r.width / 2, y: r.top + r.height / 2 } : {})
         return // keep the button busy during the transition
 
       }
 
-      await API.post("/auth/register", { name: data.name, email: data.email, password: data.password })
+      await API.post("/auth/register", { name: data.name, email: data.email, password: data.password, invite_token: invite ? inviteToken : undefined })
       setMode("login")
       navigate("/", { replace: true })
-      setNotice("Account created. Sign in to continue.")
+      setNotice(invite ? `Account created. Sign in to join ${invite.workspace_name}.` : "Account created. Sign in to continue.")
 
     } catch (err) {
 
@@ -89,6 +111,8 @@ export default function Auth() {
 
         <form onSubmit={handleSubmit(onSubmit)} noValidate={false} className="space-y-5">
 
+          {invite && <p role="status" className="a-ok">You are invited to join <b>{invite.workspace_name}</b> as {invite.role}. {isLogin ? "Sign in with the invited email to join." : "Create your account to join."}</p>}
+          {inviteError && <p role="alert" className="a-err">{inviteError}</p>}
           {notice && <p role="status" className="a-ok">{notice}</p>}
 
           {!isLogin && (
@@ -100,7 +124,7 @@ export default function Auth() {
 
           <div>
             <label htmlFor="email" className="a-label">Email</label>
-            <Field id="email" type="email" required autoComplete="email" placeholder="you@company.com" {...register("email")} />
+            <Field id="email" type="email" required autoComplete="email" placeholder="you@company.com" readOnly={!!invite} {...register("email")} />
           </div>
 
           <div>

@@ -2,18 +2,19 @@ from collections import Counter
 from datetime import datetime, timedelta, timezone
 from flask import Blueprint, jsonify, g
 from database.db import actions_collection, meetings_collection
-from middleware.auth_middleware import login_required
+from middleware.auth_middleware import require_perm
+from utils.access import meeting_scope, action_scope
 from utils.dates import is_overdue, parse_deadline
 
 stats_bp = Blueprint("stats", __name__)
 
 
 @stats_bp.route("/overview", methods=["GET"])
-@login_required
+@require_perm("stats.view")
 def overview():
 
-    meetings = list(meetings_collection.find({"user_email": g.user_email}))
-    actions = list(actions_collection.find({"user_email": g.user_email}))
+    meetings = list(meetings_collection.find(meeting_scope()))
+    actions = list(actions_collection.find(action_scope()))
 
     by_status = Counter(a.get("status", "Pending") for a in actions)
     by_priority = Counter(a.get("priority", "Medium") for a in actions)

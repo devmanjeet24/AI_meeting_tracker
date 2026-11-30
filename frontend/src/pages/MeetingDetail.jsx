@@ -10,7 +10,10 @@ import Loader from "../components/Loader"
 import ActionCard from "../components/ActionCard"
 import Field from "../components/fx/Field"
 import { useToast } from "../components/fx/Toast"
-import { badgeCls, btnDanger, btnPrimary, btnSecondary, errorBox, errorMessage } from "../lib/ui"
+import { badgeCls, btnDanger, btnPrimary, btnSecondary, errorBox, errorMessage, labelCls } from "../lib/ui"
+import useUser from "../hooks/useUser"
+import { isManagerUp } from "../lib/roles"
+import AttendeePicker from "../components/AttendeePicker"
 import { sentimentTone } from "../components/MeetingCard"
 import { formatDate } from "../utils/helpers"
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog"
@@ -28,6 +31,10 @@ export default function MeetingDetail() {
   const { id } = useParams()
   const navigate = useNavigate()
   const toast = useToast()
+
+  const [user] = useUser()
+  const manage = isManagerUp(user?.role)   // members can read and ask AI; the server enforces this too
+  const [members, setMembers] = useState([])
 
   const [m, setM] = useState(null)
   const [loading, setLoading] = useState(true)
@@ -58,6 +65,7 @@ export default function MeetingDetail() {
   }, [id])
 
   useEffect(() => { load() }, [load])
+  useEffect(() => { API.get("/workspace").then(r => setMembers(r.data.members)).catch(() => {}) }, [])
   useEffect(() => { chatEnd.current?.scrollIntoView({ behavior: "smooth" }) }, [chat, asking])
 
   const patch = async (changes, msg) => {
@@ -178,7 +186,7 @@ export default function MeetingDetail() {
           ) : (
             <h1 className="font-display text-3xl text-emerald-50 md:text-4xl">
               {m.title || "Untitled meeting"}
-              <button onClick={() => setEditing(true)} aria-label="Edit title" className="ml-3 align-middle text-emerald-100/30 transition hover:text-emerald-300"><Pencil size={16} /></button>
+              {manage && <button onClick={() => setEditing(true)} aria-label="Edit title" className="ml-3 align-middle text-emerald-100/30 transition hover:text-emerald-300"><Pencil size={16} /></button>}
             </h1>
           )}
 
@@ -192,25 +200,38 @@ export default function MeetingDetail() {
           <div className="mt-3 flex flex-wrap items-center gap-2">
             {(m.tags || []).map(t => (
               <span key={t} className="group inline-flex items-center gap-1 rounded-md bg-white/5 px-2 py-0.5 text-xs text-emerald-100/70">
-                #{t}<button onClick={() => removeTag(t)} aria-label={`Remove ${t}`} className="opacity-0 transition group-hover:opacity-100"><X size={11} /></button>
+                #{t}{manage && <button onClick={() => removeTag(t)} aria-label={`Remove ${t}`} className="opacity-0 transition group-hover:opacity-100"><X size={11} /></button>}
               </span>
             ))}
-            <form onSubmit={addTag}>
-              <input value={tagInput} onChange={(e) => setTagInput(e.target.value)} placeholder="+ add tag" className="w-24 rounded-md bg-transparent px-1 py-0.5 text-xs text-emerald-100 outline-none placeholder:text-emerald-100/30 focus:bg-white/5" />
-            </form>
+            {manage && (
+              <form onSubmit={addTag}>
+                <input value={tagInput} onChange={(e) => setTagInput(e.target.value)} placeholder="+ add tag" className="w-24 rounded-md bg-transparent px-1 py-0.5 text-xs text-emerald-100 outline-none placeholder:text-emerald-100/30 focus:bg-white/5" />
+              </form>
+            )}
           </div>
+
+          {manage && (
+            <div className="mt-4">
+              <span className={labelCls}>Attendees (can see this meeting)</span>
+              <AttendeePicker members={members} value={m.attendee_ids || []} excludeId={m.organizer_id} onChange={(ids) => patch({ attendee_ids: ids }, "Attendees updated")} />
+            </div>
+          )}
 
         </div>
 
         <div className="flex flex-wrap gap-2">
-          <button onClick={() => patch({ pinned: !m.pinned }, m.pinned ? "Unpinned" : "Pinned")} className={btnSecondary}>
-            {m.pinned ? <PinOff size={15} /> : <Pin size={15} />} {m.pinned ? "Unpin" : "Pin"}
-          </button>
-          <button onClick={regenerate} disabled={busy} className={btnSecondary}>
-            <RefreshCw size={15} className={busy ? "animate-spin" : ""} /> {busy ? "Working..." : "Regenerate"}
-          </button>
+          {manage && (
+            <>
+              <button onClick={() => patch({ pinned: !m.pinned }, m.pinned ? "Unpinned" : "Pinned")} className={btnSecondary}>
+                {m.pinned ? <PinOff size={15} /> : <Pin size={15} />} {m.pinned ? "Unpin" : "Pin"}
+              </button>
+              <button onClick={regenerate} disabled={busy} className={btnSecondary}>
+                <RefreshCw size={15} className={busy ? "animate-spin" : ""} /> {busy ? "Working..." : "Regenerate"}
+              </button>
+            </>
+          )}
           <button onClick={exportMd} className={btnSecondary}><Download size={15} /> Export</button>
-          <button onClick={() => setConfirmDel(true)} className={`${btnSecondary} hover:!border-red-400/30 hover:!bg-red-500/10 hover:text-red-300`}><Trash2 size={15} /></button>
+          {manage && <button onClick={() => setConfirmDel(true)} className={`${btnSecondary} hover:!border-red-400/30 hover:!bg-red-500/10 hover:text-red-300`}><Trash2 size={15} /></button>}
         </div>
 
       </div>
@@ -268,13 +289,15 @@ export default function MeetingDetail() {
 
         {tab === "actions" && (
           <div>
-            <form onSubmit={addAction} className="mb-5 flex max-w-xl gap-2">
-              <Field value={newTask} onChange={(e) => setNewTask(e.target.value)} placeholder="Add an action item for this meeting..." />
-              <button className={btnPrimary}><Plus size={16} /> Add</button>
-            </form>
+            {manage && (
+              <form onSubmit={addAction} className="mb-5 flex max-w-xl gap-2">
+                <Field value={newTask} onChange={(e) => setNewTask(e.target.value)} placeholder="Add an action item for this meeting..." />
+                <button className={btnPrimary}><Plus size={16} /> Add</button>
+              </form>
+            )}
             {m.actions?.length ? (
               <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3">
-                {m.actions.map((a, i) => <ActionCard key={a._id} action={{ ...a, meeting_title: undefined }} refresh={load} index={i} />)}
+                {m.actions.map((a, i) => <ActionCard key={a._id} action={{ ...a, meeting_title: undefined }} refresh={load} index={i} members={members} />)}
               </div>
             ) : <p className="text-sm text-emerald-100/50">No action items for this meeting yet.</p>}
           </div>

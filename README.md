@@ -29,6 +29,16 @@ Environment variables (`backend/.env`):
 | `GROQ_API_KEY` | Groq API key |
 | `JWT_SECRET` | Long random string used to sign login tokens |
 | `GROQ_MODEL` | Optional. Defaults to `openai/gpt-oss-20b` |
+| `FRONTEND_URL` | Optional. Public frontend URL used to build invite links (default `http://localhost:5173`) |
+| `CORS_ORIGINS` | Allowed frontend origin(s). If unset only `localhost:5173` is allowed |
+| `TRUST_PROXY` | Set to `1` behind a proxy (Render) so rate limiting sees real client IPs |
+
+## Tests
+```bash
+cd backend
+pip install -r requirements-dev.txt
+python -m pytest -q     # uses an in-memory database, no keys needed
+```
 
 ## Frontend
 ```bash
@@ -45,7 +55,8 @@ Production build: `npm run build` (output in `frontend/dist`).
 3. Review the summary and decisions under **Meeting History**.
 4. Track tasks under **Action Items** (edit owner and deadline, change status).
 
-Each user can only see their own data.
+Each workspace is private. Roles (Owner, Admin, Manager, Member) decide who can invite people, create
+meetings, assign tasks and change task status; see **Team** in the app. Invites are links you copy and send.
 
 ## Deployment (Render + Vercel)
 **Backend (Render, Web Service):** root directory `backend`, build command `pip install -r requirements.txt`,
