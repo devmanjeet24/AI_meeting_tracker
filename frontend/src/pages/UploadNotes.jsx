@@ -68,7 +68,7 @@ export default function UploadNotes(){
 
       setNotes(res.data.notes)
       setFileName(file.name)
-      if (!title) setTitle(file.name.replace(/\.(txt|md|vtt|srt|docx)$/i, ""))
+      if (!title) setTitle(file.name.replace(/\.(txt|md|vtt|srt|docx|pdf)$/i, ""))
       toast("File loaded")
 
     } catch (err) {
@@ -175,12 +175,12 @@ export default function UploadNotes(){
             onDrop={(e) => { e.preventDefault(); setDrag(false); uploadFile(e.dataTransfer.files[0]) }}
             className={`rounded-2xl transition ${drag ? "ring-2 ring-emerald-300/60" : ""}`}
           >
-            <Field as="textarea" id="notes" rows={12} value={notes} onChange={(e) => setNotes(e.target.value)} placeholder="Paste or type your notes, or drop a transcript file here (.txt, .vtt, .srt, .docx)" />
+            <Field as="textarea" id="notes" rows={12} value={notes} onChange={(e) => setNotes(e.target.value)} placeholder="Paste or type your notes, or drop a transcript file here (.txt, .vtt, .srt, .docx, .pdf)" />
           </div>
 
           <div className="mt-2 flex items-center justify-between text-xs text-emerald-100/45">
             <span className="flex items-center gap-1.5">
-              {fileName ? <><Check size={13} className="text-emerald-300" />Loaded from {fileName}</> : <><UploadCloud size={13} />Drag &amp; drop .txt, .vtt, .srt or .docx</>}
+              {fileName ? <><Check size={13} className="text-emerald-300" />Loaded from {fileName}</> : <><UploadCloud size={13} />Drag &amp; drop .txt, .vtt, .srt, .docx or .pdf</>}
             </span>
             <span>{notes.length.toLocaleString()} characters</span>
           </div>
@@ -188,7 +188,7 @@ export default function UploadNotes(){
           <button type="button" onClick={() => fileRef.current?.click()} className={`${btnSecondary} mt-3`}>
             <Paperclip size={14} /> Upload transcript
           </button>
-          <input ref={fileRef} type="file" accept=".txt,.md,.vtt,.srt,.docx" onChange={(e) => { uploadFile(e.target.files[0]); e.target.value = "" }} className="hidden" />
+          <input ref={fileRef} type="file" accept=".txt,.md,.vtt,.srt,.docx,.pdf" onChange={(e) => { uploadFile(e.target.files[0]); e.target.value = "" }} className="hidden" />
 
         </div>
 

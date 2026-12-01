@@ -416,8 +416,8 @@ export default function MeetingDetail() {
                 <p className="text-sm text-emerald-100/55">Paste the notes here and the AI will write the summary, decisions and action items. The meeting then moves to your history.</p>
                 <Field as="textarea" rows={8} value={postNotes} onChange={(e) => setPostNotes(e.target.value)} placeholder="Paste or type the meeting notes, or load a transcript file..." aria-label="Meeting notes" />
                 <div>
-                  <button type="button" onClick={() => fileRef.current?.click()} className={btnSecondary}><Paperclip size={14} /> Load transcript (.txt .vtt .srt .docx)</button>
-                  <input ref={fileRef} type="file" accept=".txt,.md,.vtt,.srt,.docx" className="hidden" aria-label="Transcript file" onChange={(e) => { loadTranscript(e.target.files[0]); e.target.value = "" }} />
+                  <button type="button" onClick={() => fileRef.current?.click()} className={btnSecondary}><Paperclip size={14} /> Load transcript (.txt .vtt .srt .docx .pdf)</button>
+                  <input ref={fileRef} type="file" accept=".txt,.md,.vtt,.srt,.docx,.pdf" className="hidden" aria-label="Transcript file" onChange={(e) => { loadTranscript(e.target.files[0]); e.target.value = "" }} />
                 </div>
                 <button className={btnPrimary} disabled={busy || !postNotes.trim()}>{busy ? "Analysing..." : "Analyse notes"}</button>
               </form>

@@ -8,7 +8,7 @@ def read_uploaded_file(file):
 
     ext = os.path.splitext(file.filename.lower())[1]
     if ext not in ALLOWED:
-        raise ValueError("Allowed files: .txt, .md, .vtt, .srt, .docx")
+        raise ValueError("Allowed files: .txt, .md, .vtt, .srt, .docx, .pdf")
 
     raw = file.read(Config.MAX_UPLOAD_BYTES + 1)
 
