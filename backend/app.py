@@ -61,9 +61,18 @@ def security_headers(resp):
     return resp
 
 
+@app.before_request
+def per_route_body_limit():
+    # Normal requests are capped at 3 MB; only the audio upload may carry up to the audio limit (plus form overhead).
+    if request.path == "/upload/audio":
+        request.max_content_length = Config.MAX_AUDIO_BYTES + 1024 * 1024
+
+
 @app.errorhandler(HTTPException)
 def http_error(e):
     names = {404: "Not found", 405: "Method not allowed", 413: "Request is too large"}
+    if e.code == 413 and request.path == "/upload/audio":
+        return {"error": f"Audio file too large (max {Config.MAX_AUDIO_BYTES // (1024 * 1024)} MB)"}, 413
     return {"error": names.get(e.code, e.name)}, e.code
 
 

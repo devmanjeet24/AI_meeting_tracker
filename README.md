@@ -32,6 +32,8 @@ Environment variables (`backend/.env`):
 | `FRONTEND_URL` | Optional. Public frontend URL used to build invite links (default `http://localhost:5173`) |
 | `CORS_ORIGINS` | Allowed frontend origin(s). If unset only `localhost:5173` is allowed |
 | `TRUST_PROXY` | Set to `1` behind a proxy (Render) so rate limiting sees real client IPs |
+| `GROQ_STT_MODEL` | Optional. Speech-to-text model for audio notes (default `whisper-large-v3-turbo`) |
+| `AUDIO_SECONDS_PER_DAY_WORKSPACE`, `AUDIO_SECONDS_PER_DAY_TOTAL` | Optional. Daily audio allowance per workspace (default 2 hours) and for the whole app (default 6 hours), to stay inside Groq's free tier |
 | `GOOGLE_CLIENT_ID` | Optional. Turns on "Sign in with Google" (see below). Leave unset to switch it off |
 | `DATA_ENCRYPTION_KEY` | Optional. A long random string that encrypts two-step-verification secrets in the database. Set it once and never change it (if unset it is derived from `JWT_SECRET`). `render.yaml` generates one |
 | `REQUIRE_EMAIL_VERIFICATION` | Optional, default on. New accounts must confirm their email before the app emails them (only applies when email is configured). Set `0` to turn off |
@@ -55,8 +57,9 @@ Production build: `npm run build` (output in `frontend/dist`).
 ## Usage
 1. Create an account and sign in.
 2. Open **New Meeting**, paste your notes or upload a `.txt` file, and create the meeting.
-3. Review the summary and decisions under **Meeting History**.
-4. Track tasks under **Action Items** (edit owner and deadline, change status).
+3. Or press **Record**, or upload an audio file (mp3, m4a, wav, webm, ogg, flac; up to 25 MB), and the speech is turned into text you can fix before it is analysed.
+4. Review the summary and decisions under **Meeting History**.
+5. Track tasks under **Action Items** (edit owner and deadline, change status).
 
 Each workspace is private. Roles (Owner, Admin, Manager, Member) decide who can invite people, create
 meetings, assign tasks and change task status; see **Team** in the app. Invites are links you copy and send.

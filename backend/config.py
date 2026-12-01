@@ -13,6 +13,15 @@ class Config:
     MAX_UPLOAD_BYTES = 2 * 1024 * 1024  # 2 MB
     MAX_NOTES_CHARS = 120_000           # keeps one AI request a sane size
 
+    # ---- Audio to notes (Groq speech-to-text) ----
+    MAX_AUDIO_BYTES = 25 * 1024 * 1024  # Groq's free-tier file limit
+    STT_MODEL = os.getenv("GROQ_STT_MODEL", "whisper-large-v3-turbo")     # the cheaper, faster one
+    AUDIO_UPLOADS_PER_HOUR = 6          # per person
+    # The Groq free tier is shared by the whole app (one API key) and has audio-seconds-per-day limits that I
+    # could not read exactly, so we stop well below the figures seen in docs (28,800 s/day).
+    AUDIO_SECONDS_PER_DAY_WORKSPACE = int(os.getenv("AUDIO_SECONDS_PER_DAY_WORKSPACE", "7200"))     # 2 h
+    AUDIO_SECONDS_PER_DAY_TOTAL = int(os.getenv("AUDIO_SECONDS_PER_DAY_TOTAL", "21600"))            # 6 h
+
     # Used to build invite links shown to the owner (copy and send).
     FRONTEND_URL = os.getenv("FRONTEND_URL", "http://localhost:5173").rstrip("/")
     INVITE_TTL_DAYS = 7

@@ -10,6 +10,7 @@ import { labelCls, btnPrimary, btnSecondary, errorBox, errorMessage } from "../l
 import useUser from "../hooks/useUser"
 import { isManagerUp } from "../lib/roles"
 import AttendeePicker from "../components/AttendeePicker"
+import AudioNotes from "../components/AudioNotes"
 import EmptyState from "../components/EmptyState"
 import { ShieldAlert } from "lucide-react"
 
@@ -177,6 +178,8 @@ export default function UploadNotes(){
           >
             <Field as="textarea" id="notes" rows={12} value={notes} onChange={(e) => setNotes(e.target.value)} placeholder="Paste or type your notes, or drop a transcript file here (.txt, .vtt, .srt, .docx, .pdf)" />
           </div>
+
+          <div className="mt-3"><AudioNotes onText={(t) => setNotes(n => n.trim() ? n.trimEnd() + "\n\n" + t : t)} /></div>
 
           <div className="mt-2 flex items-center justify-between text-xs text-emerald-100/45">
             <span className="flex items-center gap-1.5">

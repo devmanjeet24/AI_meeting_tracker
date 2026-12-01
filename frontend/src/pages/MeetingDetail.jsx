@@ -14,6 +14,7 @@ import { badgeCls, btnDanger, btnPrimary, btnSecondary, errorBox, errorMessage, 
 import useUser from "../hooks/useUser"
 import { isManagerUp } from "../lib/roles"
 import AttendeePicker from "../components/AttendeePicker"
+import AudioNotes from "../components/AudioNotes"
 import JoinButton from "../components/JoinButton"
 import { fmtWhen, toLocalInput, localTimezone, endOf } from "../lib/time"
 import { CalendarClock, CalendarPlus, Ban, Link2, MessagesSquare, Repeat, Paperclip, History } from "lucide-react"
@@ -415,6 +416,7 @@ export default function MeetingDetail() {
               <form onSubmit={submitNotes} className="space-y-4">
                 <p className="text-sm text-emerald-100/55">Paste the notes here and the AI will write the summary, decisions and action items. The meeting then moves to your history.</p>
                 <Field as="textarea" rows={8} value={postNotes} onChange={(e) => setPostNotes(e.target.value)} placeholder="Paste or type the meeting notes, or load a transcript file..." aria-label="Meeting notes" />
+                <AudioNotes onText={(t) => setPostNotes(n => n.trim() ? n.trimEnd() + "\n\n" + t : t)} />
                 <div>
                   <button type="button" onClick={() => fileRef.current?.click()} className={btnSecondary}><Paperclip size={14} /> Load transcript (.txt .vtt .srt .docx .pdf)</button>
                   <input ref={fileRef} type="file" accept=".txt,.md,.vtt,.srt,.docx,.pdf" className="hidden" aria-label="Transcript file" onChange={(e) => { loadTranscript(e.target.files[0]); e.target.value = "" }} />
