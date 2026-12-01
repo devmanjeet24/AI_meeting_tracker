@@ -66,9 +66,12 @@ export default function Profile() {
       const res = await API.post("/auth/password", pw)
       if (res.data.token) localStorage.setItem("token", res.data.token)   // other devices are signed out; this one continues
       setPw({ current_password: "", new_password: "" })
-      toast("Password changed")
+      if (user && user.has_password === false) setUser({ ...user, has_password: true })
+      toast(hasPassword ? "Password changed" : "Password created")
     } catch (err) { setPwError(errorMessage(err, "Could not change password.")) }
   }
+
+  const hasPassword = user?.has_password !== false      // a Google-only account starts without one
 
   const exportData = async () => {
     try {
@@ -125,17 +128,20 @@ export default function Profile() {
         </form>
 
         <form onSubmit={changePassword} className="glass rise space-y-5 p-6" style={{ "--i": 1 }}>
-          <h2 className="font-display text-xl text-emerald-50">Change password</h2>
-          <div>
-            <label htmlFor="cur" className={labelCls}>Current password</label>
-            <Field id="cur" type="password" autoComplete="current-password" required value={pw.current_password} onChange={(e) => setPw({ ...pw, current_password: e.target.value })} />
-          </div>
+          <h2 className="font-display text-xl text-emerald-50">{hasPassword ? "Change password" : "Create a password"}</h2>
+          {!hasPassword && <p className="text-sm text-emerald-100/55">You sign in with Google, so this account has no password yet. Create one if you also want to sign in with your email, turn on two-step verification, or delete the account.</p>}
+          {hasPassword && (
+            <div>
+              <label htmlFor="cur" className={labelCls}>Current password</label>
+              <Field id="cur" type="password" autoComplete="current-password" required value={pw.current_password} onChange={(e) => setPw({ ...pw, current_password: e.target.value })} />
+            </div>
+          )}
           <div>
             <label htmlFor="new" className={labelCls}>New password</label>
             <Field id="new" type="password" autoComplete="new-password" minLength={6} required value={pw.new_password} onChange={(e) => setPw({ ...pw, new_password: e.target.value })} />
           </div>
           {pwError && <p role="alert" className={errorBox}>{pwError}</p>}
-          <button className={btnPrimary}><KeyRound size={15} /> Update password</button>
+          <button className={btnPrimary}><KeyRound size={15} /> {hasPassword ? "Update password" : "Create password"}</button>
         </form>
 
         <div className="glass rise flex items-center justify-between p-6 md:col-span-2" style={{ "--i": 2 }}>

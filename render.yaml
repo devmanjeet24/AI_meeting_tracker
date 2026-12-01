@@ -23,6 +23,8 @@ services:
         sync: false            # same Vercel URL: used to build invite and password-reset links
       - key: TRUST_PROXY
         value: "1"             # Render sits behind a proxy, so rate limiting must read X-Forwarded-For
+      - key: GOOGLE_CLIENT_ID
+        sync: false            # optional: enables "Sign in with Google"
       - key: DATA_ENCRYPTION_KEY
         generateValue: true    # encrypts two-step-verification secrets in the database; keep it stable
       - key: CRON_SECRET

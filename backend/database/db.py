@@ -72,6 +72,7 @@ def ensure_indexes():
         (password_resets_collection, [("user_id", 1)], {}),
         (email_verifications_collection, [("token_hash", 1)], {"unique": True}),
         (email_verifications_collection, [("user_id", 1)], {}),
+        (users_collection, [("google_sub", 1)], {"sparse": True}),
         (login_challenges_collection, [("challenge_hash", 1)], {"unique": True}),
         (twofa_failures_collection, [("user_id", 1), ("at", -1)], {}),
         (comments_collection, [("workspace_id", 1), ("object_type", 1), ("object_id", 1), ("created_at", 1)], {}),

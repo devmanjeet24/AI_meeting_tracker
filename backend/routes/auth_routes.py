@@ -12,7 +12,7 @@ from database.db import (
     users_collection, workspaces_collection, invites_collection, memberships_collection, meetings_collection,
     actions_collection, comments_collection, activity_collection, notifications_collection, password_resets_collection,
 )
-from services import mailer, verification, twofa
+from services import mailer, verification, twofa, google_auth
 from utils.jwt_handler import generate_token
 from utils.ratelimit import rate_limit
 from middleware.auth_middleware import login_required
@@ -23,6 +23,12 @@ from services.workspace_service import (
 auth_bp = Blueprint("auth", __name__)
 
 EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
+
+
+def password_matches(user, given):
+    """False (never an exception) when the account has no password, e.g. it only signs in with Google."""
+    stored = user.get("password")
+    return bool(stored) and bcrypt.checkpw((given or "").encode(), stored)
 
 
 def hash_token(token):
@@ -132,7 +138,7 @@ def login():
     user = users_collection.find_one({"email": email})
 
     # One message for both cases so the API cannot be used to discover registered emails.
-    if not user or not bcrypt.checkpw(password.encode(), user["password"]):
+    if not user or not password_matches(user, password):
         return {"error": "Invalid email or password"}, 401
 
     # second step: the password alone is not enough. A challenge is NOT a session token.
@@ -159,6 +165,8 @@ def me():
         "email_notifications": user.get("email_notifications", True),
         "email_digest": user.get("email_digest", True),
         "email_verified": verification.is_verified(user),
+        "has_password": bool(user.get("password")),
+        "google_linked": bool(user.get("google_sub")),
         "totp_enabled": bool(user.get("totp_enabled")),
         "recovery_codes_left": twofa.recovery_left(user),
         "role": m["role"] if m else None,
@@ -205,7 +213,8 @@ def change_password():
     if len(new) < 6:
         return {"error": "New password must be at least 6 characters"}, 400
 
-    if not bcrypt.checkpw(current.encode(), g.user["password"]):
+    # a Google-only account has no password yet: it may create one without a "current" one
+    if g.user.get("password") and not password_matches(g.user, current):
         return {"error": "Current password is incorrect"}, 401
 
     users_collection.update_one(
@@ -319,7 +328,9 @@ def delete_account():
     """Permanently delete your account. Needs your password. An owner with teammates must hand over
     ownership first (otherwise their team would lose everything)."""
     password = (request.get_json(silent=True) or {}).get("password") or ""
-    if not bcrypt.checkpw(password.encode(), g.user["password"]):
+    if not g.user.get("password"):
+        return {"error": "Create a password first (Profile, Password), then you can delete the account."}, 400
+    if not password_matches(g.user, password):
         return {"error": "Password is incorrect"}, 401
 
     m = get_membership(g.user_id)
@@ -384,7 +395,7 @@ def _end_other_sessions(user_id):
 def _needs_password_and_code():
     """Shared check for the sensitive actions. Returns an error response or None."""
     data = request.get_json(silent=True) or {}
-    if not bcrypt.checkpw((data.get("password") or "").encode(), g.user["password"]):
+    if not password_matches(g.user, data.get("password")):
         return {"error": "Password is incorrect"}, 401
     if not g.user.get("totp_enabled"):
         return {"error": "Two-factor login is not turned on"}, 400
@@ -415,7 +426,9 @@ def login_second_step():
 @login_required
 @rate_limit("2fa-setup", 5)
 def twofa_setup():
-    if not bcrypt.checkpw(((request.get_json(silent=True) or {}).get("password") or "").encode(), g.user["password"]):
+    if not g.user.get("password"):
+        return {"error": "Create a password first (Profile, Password). Two-step verification asks for it."}, 400
+    if not password_matches(g.user, (request.get_json(silent=True) or {}).get("password")):
         return {"error": "Password is incorrect"}, 401
     if g.user.get("totp_enabled"):
         return {"error": "Two-factor login is already on"}, 409
@@ -467,3 +480,84 @@ def twofa_new_recovery_codes():
     codes = twofa.new_recovery_codes()
     twofa.store_recovery_codes(g.user["_id"], codes)          # the old codes stop working
     return {"recovery_codes": codes}
+
+
+# ---------------------------------------------------------------------------
+# Sign in with Google
+# ---------------------------------------------------------------------------
+
+@auth_bp.route("/google", methods=["POST"])
+@rate_limit("google", 10)
+def google_sign_in():
+    """body {credential, invite_token?}. One endpoint for both "sign in" and "sign up".
+
+    Linking rules (they matter for security):
+      * the Google account is identified by its stable `sub`, then by its verified email;
+      * an existing account whose email was NEVER confirmed may have been registered by an impostor who
+        does not own the address: when the real owner signs in with Google we delete that password, end
+        every old session and wipe any 2FA that was set up on it, then link;
+      * an existing CONFIRMED account is linked as it is (password and 2FA stay);
+      * if that account has app 2FA on, Google sign-in still asks for the code.
+    """
+    data = request.get_json(silent=True) or {}
+    try:
+        who = google_auth.verify_id_token(data.get("credential"))
+    except google_auth.GoogleUnavailable:
+        return {"error": "Could not reach Google to check your sign-in. Please try again."}, 503
+    except google_auth.GoogleAuthError as e:
+        status = 404 if str(e) == "Google sign-in is not set up" else 401
+        return {"error": str(e)}, status
+
+    invite_token = (data.get("invite_token") or "").strip()
+    stamp = int(datetime.now(timezone.utc).timestamp())
+    new_account = False
+
+    user = users_collection.find_one({"google_sub": who["sub"]})
+    if not user:
+        user = users_collection.find_one({"email": who["email"]})
+        if user and user.get("google_sub") and user["google_sub"] != who["sub"]:
+            return {"error": "This email is already linked to a different Google account"}, 409
+
+        if user:                                                # link Google to the existing account
+            changes = {"google_sub": who["sub"], "email_verified": True, "email_verified_at": now()}
+            unset = {}
+            if user.get("email_verified") is False:             # never confirmed: could belong to an impostor
+                changes.update({"password": None, "pwd_changed_at": stamp, "totp_enabled": False})
+                unset = {"totp_secret_enc": "", "totp_pending_enc": "", "totp_last_step": "", "recovery_codes": ""}
+                password_resets_collection.update_many({"user_id": str(user["_id"]), "status": "pending"}, {"$set": {"status": "revoked"}})
+            update = {"$set": changes}
+            if unset:
+                update["$unset"] = unset
+            users_collection.update_one({"_id": user["_id"]}, update)
+            user = users_collection.find_one({"_id": user["_id"]})
+        else:                                                   # brand new person
+            invite = None
+            if invite_token:
+                invite, err = find_valid_invite(invite_token)
+                if err:
+                    return {"error": err}, 400
+                if invite["email"] != who["email"]:
+                    return {"error": "This invite was sent to a different email address"}, 400
+            try:
+                inserted = users_collection.insert_one({
+                    "name": who["name"], "email": who["email"], "password": None, "google_sub": who["sub"],
+                    "created_at": now(), "email_verified": True, "email_verified_at": now(),
+                })
+            except DuplicateKeyError:
+                return {"error": "Please try again"}, 409
+            user = users_collection.find_one({"_id": inserted.inserted_id})
+            new_account = True
+            joined = False
+            if invite:
+                claimed = invites_collection.update_one({"_id": invite["_id"], "status": "pending"},
+                    {"$set": {"status": "accepted", "accepted_by": str(user["_id"]), "accepted_at": now()}})
+                if claimed.modified_count == 1:
+                    add_member(invite["workspace_id"], user["_id"], invite["role"])
+                    joined = True
+            if not joined:
+                create_personal_workspace(user)
+
+    if user.get("totp_enabled"):                                # the user asked for a second step: honour it
+        return {"requires_2fa": True, "challenge": twofa.start_challenge(user)}
+
+    return {"token": generate_token(user), "new_account": new_account}

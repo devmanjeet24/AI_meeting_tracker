@@ -32,6 +32,7 @@ Environment variables (`backend/.env`):
 | `FRONTEND_URL` | Optional. Public frontend URL used to build invite links (default `http://localhost:5173`) |
 | `CORS_ORIGINS` | Allowed frontend origin(s). If unset only `localhost:5173` is allowed |
 | `TRUST_PROXY` | Set to `1` behind a proxy (Render) so rate limiting sees real client IPs |
+| `GOOGLE_CLIENT_ID` | Optional. Turns on "Sign in with Google" (see below). Leave unset to switch it off |
 | `DATA_ENCRYPTION_KEY` | Optional. A long random string that encrypts two-step-verification secrets in the database. Set it once and never change it (if unset it is derived from `JWT_SECRET`). `render.yaml` generates one |
 | `REQUIRE_EMAIL_VERIFICATION` | Optional, default on. New accounts must confirm their email before the app emails them (only applies when email is configured). Set `0` to turn off |
 
@@ -59,6 +60,24 @@ Production build: `npm run build` (output in `frontend/dist`).
 
 Each workspace is private. Roles (Owner, Admin, Manager, Member) decide who can invite people, create
 meetings, assign tasks and change task status; see **Team** in the app. Invites are links you copy and send.
+
+## Google sign-in (optional, free)
+Without this the app works with email and password only. To add the "Continue with Google" button you create a free
+OAuth client in Google Cloud (about 10 minutes). Menu names change now and then, so follow the idea if a label differs.
+
+1. Open https://console.cloud.google.com/ and create a project (any name).
+2. **OAuth consent screen** (newer console: *Google Auth Platform*): choose **External**, enter an app name and your email.
+   Keep the default scopes (email, profile, openid): you do not need to add any.
+3. While the app is in **Testing**, only the Gmail addresses listed under **Test users** can sign in: add yours. To let anyone
+   sign in, press **Publish app** (basic sign-in scopes should not need Google's review, but check Google's current rules).
+4. **Credentials > Create credentials > OAuth client ID > Web application**. Under **Authorized JavaScript origins** add
+   `http://localhost:5173` and your Vercel URL (no trailing slash). No redirect URI is needed. Copy the **Client ID**.
+5. Put the same Client ID in two places and restart: `GOOGLE_CLIENT_ID=...` in `backend/.env` and `VITE_GOOGLE_CLIENT_ID=...` in
+   `frontend/.env`. On Render add `GOOGLE_CLIENT_ID`; on Vercel add `VITE_GOOGLE_CLIENT_ID` and redeploy.
+
+How accounts are matched: a person who already has an account with the same email gets it linked (their password stays
+and, if they turned on two-step verification, the app still asks for the code). A Google-only account has no password until
+the person creates one under Profile (needed for two-step verification and account deletion).
 
 ## Deployment (Render + Vercel, all free tiers)
 

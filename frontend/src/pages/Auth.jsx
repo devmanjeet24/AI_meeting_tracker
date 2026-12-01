@@ -7,6 +7,7 @@ import AuthLayout from "../components/AuthLayout"
 import Field from "../components/fx/Field"
 import Magnetic from "../components/fx/Magnetic"
 import TwoFactorStep from "../components/TwoFactorStep"
+import GoogleButton from "../components/GoogleButton"
 import CinematicTransition from "../components/fx/CinematicTransition"
 import { errorMessage } from "../lib/ui"
 
@@ -48,10 +49,10 @@ export default function Auth() {
   }
 
   // Shared by the password-only sign-in and the 2FA second step.
-  const finishLogin = async (token) => {
+  const finishLogin = async (token, { skipInvite = false } = {}) => {
     localStorage.setItem("token", token)
 
-    if (inviteToken && invite) {
+    if (!skipInvite && inviteToken && invite) {
       // existing account opened an invite link: join the team before entering the app
       try { await API.post("/workspace/invites/accept", { token: inviteToken }) }
       catch (e) {
@@ -66,6 +67,20 @@ export default function Auth() {
     const r = btnRef.current?.getBoundingClientRect()
     setOrigin(r ? { x: r.left + r.width / 2, y: r.top + r.height / 2 } : { x: window.innerWidth / 2, y: window.innerHeight / 2 })
     // keep the button busy during the transition
+  }
+
+  const onGoogle = async (credential) => {
+    setError(""); setNotice(""); setLoading(true)
+    try {
+      const res = await API.post("/auth/google", { credential, invite_token: invite ? inviteToken : undefined })
+      if (res.data.requires_2fa) { setChallenge(res.data.challenge); setLoading(false); return }   // the account has app 2FA on
+      // a brand-new account with an invite already joined the team on the server
+      await finishLogin(res.data.token, { skipInvite: res.data.new_account })
+      return
+    } catch (err) {
+      setError(errorMessage(err, "Google sign-in did not work. Please try again."))
+    }
+    setLoading(false)
   }
 
   const onSubmitCode = async (code) => {
@@ -203,6 +218,8 @@ export default function Auth() {
           </Magnetic>
 
         </form>
+
+        <GoogleButton onCredential={onGoogle} text={isLogin ? "signin_with" : "signup_with"} />
 
         <p className="mt-7 text-center text-sm text-[#4B5F55]">
           {isLogin ? "New here? " : "Already have an account? "}

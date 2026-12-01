@@ -42,6 +42,11 @@ class Config:
     # string in production; if unset a key is derived from JWT_SECRET (then changing JWT_SECRET would make
     # stored 2FA secrets unreadable).
     DATA_ENCRYPTION_KEY = os.getenv("DATA_ENCRYPTION_KEY")
+    # Google sign-in. Leave GOOGLE_CLIENT_ID unset to switch the whole feature off.
+    GOOGLE_CLIENT_ID = os.getenv("GOOGLE_CLIENT_ID")
+    # Test-only: a JWKS file that replaces Google's public keys. It is honoured ONLY when MONGO_URI=mock
+    # (the throw-away in-memory database), so it can never weaken a real deployment.
+    GOOGLE_TEST_JWKS_FILE = os.getenv("GOOGLE_TEST_JWKS_FILE")
     TWOFA_CHALLENGE_MINUTES = 5
     TWOFA_MAX_ATTEMPTS_PER_CHALLENGE = 5
     TWOFA_MAX_FAILURES_PER_15_MIN = 10
