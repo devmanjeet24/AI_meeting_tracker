@@ -16,7 +16,7 @@ export function BarChart({ data, height = 140 }) {
           const h = (d.value / max) * (height / 2 - 6)
           return (
             <rect key={i} x={i * w + w * 0.18} y={height / 2 - h} width={w * 0.64} height={Math.max(h, 0.8)} rx="1.2"
-              fill={d.value ? "url(#bar)" : "rgba(255,255,255,0.08)"}
+              fill={d.value ? "url(#bar)" : "var(--track)"}
               style={{ transformOrigin: `0 ${height / 2}px`, animation: `grow .9s ${i * 70}ms cubic-bezier(.22,1,.36,1) both` }}>
               <title>{`${d.label}: ${d.value}`}</title>
             </rect>
@@ -39,7 +39,7 @@ export function Donut({ segments, size = 140, center }) {
   return (
     <div className="relative" style={{ width: size, height: size }}>
       <svg viewBox="0 0 140 140" width={size} height={size} className="-rotate-90">
-        <circle cx="70" cy="70" r={r} fill="none" stroke="rgba(255,255,255,0.07)" strokeWidth="14" />
+        <circle cx="70" cy="70" r={r} fill="none" style={{ stroke: "var(--track)" }} strokeWidth="14" />
         {total > 0 && segments.map((s, i) => {
           const len = (s.value / total) * c
           const el = (

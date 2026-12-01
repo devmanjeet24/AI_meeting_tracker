@@ -406,7 +406,7 @@ export default function MeetingDetail() {
           <button key={t} onClick={() => setTab(t)}
             className={`flex flex-1 items-center justify-center gap-2 whitespace-nowrap rounded-xl px-4 py-2 text-sm font-medium transition ${tab === t ? "bg-emerald-400/15 text-emerald-200 shadow-[inset_0_0_0_1px_rgba(52,211,153,0.25)]" : "text-emerald-100/50 hover:text-emerald-100"}`}>
             <Icon size={15} /> {label}
-            {t === "actions" && <span className="rounded-full bg-white/10 px-1.5 text-[10px]">{m.actions?.length || 0}</span>}
+            {t === "actions" && <span className="rounded-full bg-white/10 px-1.5 text-[10px] text-emerald-100">{m.actions?.length || 0}</span>}
           </button>
         ))}
       </div>

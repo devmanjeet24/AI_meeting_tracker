@@ -5,6 +5,16 @@
     <link rel="icon" type="image/svg+xml" href="/vite.svg" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>AI Meeting Tracker</title>
+    <script>
+      // Apply the saved theme before the page paints (no dark flash). "system" follows the device.
+      (function () {
+        try {
+          var t = localStorage.getItem("theme");
+          var light = t === "light" || ((t === null || t === "system") && window.matchMedia("(prefers-color-scheme: light)").matches);
+          if (light) document.documentElement.classList.add("light");
+        } catch (e) {}
+      })();
+    </script>
   </head>
   <body>
     <div id="root"></div>

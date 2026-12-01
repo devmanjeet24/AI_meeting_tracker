@@ -10,7 +10,7 @@ export const btnSecondary =
   "inline-flex items-center justify-center gap-2 rounded-xl border border-white/10 bg-white/[0.04] px-3.5 py-2 text-sm font-medium text-emerald-50/90 transition duration-300 hover:border-emerald-300/30 hover:bg-white/[0.08] focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-300/40 disabled:opacity-60"
 
 export const btnDanger =
-  "inline-flex items-center justify-center gap-2 rounded-xl bg-red-500/90 px-4 py-2.5 text-sm font-semibold text-white transition hover:bg-red-500 active:scale-[0.98] disabled:opacity-60"
+  "inline-flex items-center justify-center gap-2 rounded-xl bg-red-500/90 px-4 py-2.5 text-sm font-semibold text-[#ffffff] transition hover:bg-red-500 active:scale-[0.98] disabled:opacity-60"
 
 export const cardCls = "glass"
 

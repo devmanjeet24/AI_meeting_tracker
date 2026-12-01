@@ -60,7 +60,7 @@ export default function NotificationBell() {
 
       {open && (
         <div role="dialog" aria-label="Notifications"
-          className="absolute right-0 top-12 z-50 w-80 overflow-hidden rounded-2xl border border-white/10 bg-[#071a12]/95 shadow-2xl backdrop-blur-xl">
+          className="absolute right-0 top-12 z-50 w-80 overflow-hidden rounded-2xl border border-white/10 bg-(--panel-pop)/95 shadow-2xl backdrop-blur-xl">
           <div className="flex items-center justify-between border-b border-white/[0.07] px-4 py-3">
             <span className="text-sm font-semibold text-emerald-50">Notifications</span>
             {data.unread > 0 && <button onClick={readAll} className="text-xs text-emerald-300 hover:underline">Mark all read</button>}

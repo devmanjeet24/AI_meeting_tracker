@@ -85,7 +85,7 @@ export default function CommentsPanel({ objectType, objectId, onChange }) {
 
       <form onSubmit={send} className="relative">
         {suggestions.length > 0 && (
-          <ul role="listbox" aria-label="Mention suggestions" className="absolute bottom-full left-0 mb-2 w-60 overflow-hidden rounded-xl border border-white/10 bg-[#071a12]/95 shadow-xl backdrop-blur-xl">
+          <ul role="listbox" aria-label="Mention suggestions" className="absolute bottom-full left-0 mb-2 w-60 overflow-hidden rounded-xl border border-white/10 bg-(--panel-pop)/95 shadow-xl backdrop-blur-xl">
             {suggestions.map(m => (
               <li key={m.user_id}><button type="button" role="option" onClick={() => choose(m)} className="block w-full px-3 py-2 text-left text-sm text-emerald-50 hover:bg-white/5">{m.name}</button></li>
             ))}

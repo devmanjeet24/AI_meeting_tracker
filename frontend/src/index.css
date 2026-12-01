@@ -50,6 +50,9 @@
     --em-600: #059669;
     --em-900: #064e3b;
     --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
+    --panel: #06150f;
+    --panel-pop: #071a12;
+    --track: rgba(255,255,255,0.08);
 }
 
 @theme inline {
@@ -249,3 +252,112 @@ html.fx-cursor input, html.fx-cursor textarea, html.fx-cursor select { cursor: n
 .cursor-ring.has-label { width: 84px; height: 84px; margin: -42px 0 0 -42px; background: rgba(24,121,78,.92); border-color: transparent; }
 .cursor-label { font-size: 12px; font-weight: 600; color: #fff; letter-spacing: .01em; opacity: 0; transition: opacity .2s; white-space: nowrap; }
 .cursor-ring.has-label .cursor-label { opacity: 1; }
+
+
+/* ================= Light theme =================
+   Turned on by <html class="light"> (see lib/theme.js and the script in index.html).
+   Tailwind's colour utilities read CSS variables, so remapping the variables here
+   re-colours every page at once. Meaning of the remap:
+   - emerald 50/100/200 were the light TEXT of the dark theme -> dark ink
+   - emerald 300 was the bright accent -> a deep green that is readable on light (5.5:1)
+   - red/amber/rose/sky/violet/orange 100-400 were light-on-dark text -> darker shades
+   - white/black are used as translucent overlays (bg-white/5, border-white/10) -> dark ink tint */
+html.light {
+    color-scheme: light;
+    --background: #f3f8f5;
+    --foreground: #0b1f17;
+    --card: #ffffff;
+    --card-foreground: #0b1f17;
+    --popover: #ffffff;
+    --popover-foreground: #0b1f17;
+    --primary: #18794e;
+    --primary-foreground: #ffffff;
+    --secondary: #e4efe9;
+    --secondary-foreground: #0b1f17;
+    --muted: #e4efe9;
+    --muted-foreground: #4b5f55;
+    --accent: #d8e9df;
+    --accent-foreground: #0b1f17;
+    --destructive: #c62828;
+    --border: rgba(11,31,23,0.14);
+    --input: rgba(11,31,23,0.18);
+    --ring: rgba(24,121,78,0.55);
+    --sidebar: #e9f2ed;
+    --sidebar-foreground: #0b1f17;
+    --sidebar-primary: #18794e;
+    --sidebar-primary-foreground: #ffffff;
+    --sidebar-accent: #d8e9df;
+    --sidebar-accent-foreground: #0b1f17;
+    --sidebar-border: rgba(11,31,23,0.12);
+    --sidebar-ring: rgba(24,121,78,0.55);
+    --panel: #e9f2ed;
+    --panel-pop: #ffffff;
+    --track: rgba(11,31,23,0.10);
+
+    --em-300: #18794e;
+    --em-400: #1a8556;
+    --em-500: #14693f;
+    --em-600: #0f5f3d;
+    --em-900: #0b4a2f;
+
+    --color-emerald-50: #0b1f17;
+    --color-emerald-100: #123226;
+    --color-emerald-200: #1d4a37;
+    --color-emerald-300: #18794e;
+    --color-emerald-400: #167a50;
+    --color-emerald-500: #14693f;
+    --color-emerald-600: #0f5f3d;
+    --color-emerald-700: #0b4a2f;
+    --color-emerald-950: #ffffff;
+
+    --color-red-100: #7f1d1d;  --color-red-200: #7f1d1d;  --color-red-300: #991b1b;  --color-red-400: #b91c1c;
+    --color-rose-100: #881337; --color-rose-200: #881337; --color-rose-300: #9f1239; --color-rose-400: #be123c;
+    --color-amber-100: #78350f; --color-amber-200: #78350f; --color-amber-300: #92400e; --color-amber-400: #b45309;
+    --color-sky-100: #0c4a6e;  --color-sky-200: #0c4a6e;  --color-sky-300: #075985;  --color-sky-400: #0369a1;
+    --color-violet-100: #4c1d95; --color-violet-200: #4c1d95; --color-violet-300: #5b21b6; --color-violet-400: #6d28d9;
+    --color-orange-100: #7c2d12; --color-orange-200: #7c2d12; --color-orange-300: #9a3412; --color-orange-400: #c2410c;
+    --color-slate-300: #334155;
+
+    --color-white: #0b1f17;
+    --color-black: #0b1f17;
+}
+
+html.light body {
+  background:
+    radial-gradient(1200px 700px at 12% -10%, rgba(24,121,78,0.10), transparent 60%),
+    radial-gradient(900px 600px at 105% 105%, rgba(24,121,78,0.08), transparent 60%),
+    var(--background);
+  background-attachment: fixed;
+}
+html.light ::selection { background: rgba(24,121,78,0.25); }
+html.light .glass {
+  background: linear-gradient(160deg, rgba(255,255,255,0.92), rgba(255,255,255,0.72));
+  border-color: rgba(11,31,23,0.11);
+  box-shadow: 0 1px 0 rgba(255,255,255,0.9) inset, 0 14px 30px -22px rgba(11,31,23,0.35);
+}
+html.light .glass::before { background: radial-gradient(260px circle at var(--sx, 50%) var(--sy, 50%), rgba(24,121,78,0.10), transparent 70%); }
+html.light .glass-lift:hover {
+  border-color: rgba(24,121,78,0.45);
+  box-shadow: 0 1px 0 rgba(255,255,255,0.9) inset, 0 22px 40px -22px rgba(24,121,78,0.35), 0 0 0 1px rgba(24,121,78,0.12);
+}
+html.light .field { background: rgba(11,31,23,0.16); }
+html.light .field:focus-within { box-shadow: 0 0 0 4px rgba(24,121,78,0.12), 0 0 22px -4px rgba(24,121,78,0.35); }
+html.light .field > input, html.light .field > textarea, html.light .field > select { background: #ffffff; color: var(--foreground); }
+html.light .field > input::placeholder, html.light .field > textarea::placeholder { color: #5f7368; }
+html.light .field > select option { background: #ffffff; color: #0b1f17; }
+html.light .field-input { border-color: rgba(11,31,23,0.2); background: #ffffff; color: var(--foreground); }
+html.light .field-input:focus { border-color: rgba(24,121,78,0.8); box-shadow: 0 0 0 4px rgba(24,121,78,0.14); }
+html.light .field-input::placeholder { color: #5f7368; }
+html.light .field-input option { background: #ffffff; color: #0b1f17; }
+html.light .skeleton { background: linear-gradient(90deg, rgba(11,31,23,.05) 25%, rgba(11,31,23,.11) 50%, rgba(11,31,23,.05) 75%); background-size: 200% 100%; }
+html.light .spotlight-glow { background: radial-gradient(520px circle at var(--mx, 50%) var(--my, 40%), rgba(24,121,78,0.07), transparent 65%); }
+html.light .cursor-ring { border-color: rgba(24,121,78,0.55); }
+html.light .cursor-ring.is-active { background: rgba(24,121,78,0.1); border-color: rgba(24,121,78,0.9); }
+html.light * { scrollbar-color: rgba(24,121,78,.35) transparent; }
+
+/* Faint text (emerald-100 at 25-65% alpha) is fine as light-on-dark, but dark ink at 40% is too weak on a light page.
+   Raise it to 74%. Inside the utilities layer with :where() so hover:/active styles still win. */
+@layer utilities {
+  :where(html.light) [class*="text-emerald-100/"] { color: color-mix(in oklab, var(--color-emerald-100) 74%, transparent); }
+  :where(html.light) ::placeholder { color: #5f7368; }
+}

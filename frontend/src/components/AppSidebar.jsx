@@ -34,9 +34,9 @@ export default function AppSidebar() {
 
   return (
 
-    <Sidebar style={{ "--sidebar": "#06150f" }}>
+    <Sidebar style={{ "--sidebar": "var(--panel)" }}>
 
-      <SidebarContent className="bg-[#06150f]/90 px-3 py-6 backdrop-blur-xl">
+      <SidebarContent className="bg-(--panel)/90 px-3 py-6 backdrop-blur-xl">
 
         <div className="mb-8 px-2"><Logo /></div>
 
@@ -75,7 +75,7 @@ export default function AppSidebar() {
 
       </SidebarContent>
 
-      <SidebarFooter className="bg-[#06150f]/90 p-3">
+      <SidebarFooter className="bg-(--panel)/90 p-3">
 
         <button
           onClick={logout}

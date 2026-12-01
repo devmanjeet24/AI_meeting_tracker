@@ -4,6 +4,7 @@ import AppSidebar from "../components/AppSidebar"
 import FloatingShapes from "../components/fx/FloatingShapes"
 import CommandPalette from "../components/CommandPalette"
 import NotificationBell from "../components/NotificationBell"
+import ThemeToggle from "../components/ThemeToggle"
 import VerifyBanner from "../components/VerifyBanner"
 import useUser from "../hooks/useUser"
 
@@ -25,7 +26,7 @@ export default function DashboardLayout({ title, subtitle, actions, children }) 
 
         <div className="flex min-w-0 flex-1 flex-col">
 
-          <header className="sticky top-0 z-20 flex h-16 items-center gap-3 border-b border-white/[0.06] bg-[#06150f]/60 px-4 backdrop-blur-xl md:px-8">
+          <header className="sticky top-0 z-20 flex h-16 items-center gap-3 border-b border-white/[0.06] bg-(--panel)/60 px-4 backdrop-blur-xl md:px-8">
 
             <SidebarTrigger className="rounded-lg p-2 text-emerald-100/70 hover:bg-white/5" />
 
@@ -38,6 +39,7 @@ export default function DashboardLayout({ title, subtitle, actions, children }) 
             </button>
 
             <div className="ml-auto flex items-center gap-3">
+              <ThemeToggle />
               <NotificationBell />
               <span className="hidden text-sm text-emerald-100/60 sm:block">{user?.name}</span>
               <div className="flex h-9 w-9 items-center justify-center rounded-full bg-gradient-to-br from-emerald-300 to-emerald-600 text-sm font-semibold text-emerald-950">
