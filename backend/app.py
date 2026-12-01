@@ -18,6 +18,7 @@ from routes.workspace_routes import workspace_bp
 from routes.notification_routes import notifications_bp, activity_bp, jobs_bp
 from routes.comment_routes import comment_bp
 from routes.workspace_ai_routes import ai_bp
+from routes.google_calendar_routes import google_calendar_bp
 
 app = Flask(__name__)
 app.config["MAX_CONTENT_LENGTH"] = Config.MAX_REQUEST_BYTES   # bigger bodies get a clean 413
@@ -50,6 +51,7 @@ app.register_blueprint(activity_bp, url_prefix="/activity")
 app.register_blueprint(jobs_bp, url_prefix="/jobs")
 app.register_blueprint(comment_bp, url_prefix="/comments")
 app.register_blueprint(ai_bp, url_prefix="/ai")
+app.register_blueprint(google_calendar_bp, url_prefix="/google")
 
 
 @app.after_request

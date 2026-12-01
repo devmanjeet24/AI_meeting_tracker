@@ -7,8 +7,9 @@ import Field from "../components/fx/Field"
 import { useToast } from "../components/fx/Toast"
 import useUser from "../hooks/useUser"
 import { btnPrimary, btnSecondary, btnDanger, labelCls, errorBox, errorMessage } from "../lib/ui"
-import { ROLE_LABEL } from "../lib/roles"
+import { ROLE_LABEL, isManagerUp } from "../lib/roles"
 import TwoFactorCard from "../components/TwoFactorCard"
+import GoogleCalendarCard from "../components/GoogleCalendarCard"
 
 export default function Profile() {
 
@@ -153,6 +154,8 @@ export default function Profile() {
         </div>
 
         <TwoFactorCard />
+
+        {isManagerUp(user?.role) && <GoogleCalendarCard />}
 
         <div className="glass rise space-y-4 p-6 md:col-span-2" style={{ "--i": 4 }}>
           <h2 className="font-display text-xl text-emerald-50">Your data</h2>

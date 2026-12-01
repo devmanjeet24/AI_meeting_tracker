@@ -89,10 +89,10 @@ export default function MeetingDetail() {
 
   const patch = async (changes, msg) => {
     try {
-      await API.patch(`/meetings/${id}`, changes)
+      const res = await API.patch(`/meetings/${id}`, changes)
       setM(prev => ({ ...prev, ...changes }))
       if (msg) toast(msg)
-      return true
+      return res.data || true
     } catch (err) {
       toast(errorMessage(err, "Update failed."), "error")
       return false
@@ -121,7 +121,11 @@ export default function MeetingDetail() {
       meet_link: resched.link.trim(),
       timezone: localTimezone(),
     }
-    if (await patch(changes, "Meeting updated. Attendees were notified.")) setResched(null)
+    const done = await patch(changes, "Meeting updated. Attendees were notified.")
+    if (done) {
+      setResched(null)
+      if (done.google_sync === "failed") toast("Saved here, but the event on your Google Calendar could not be updated. Reconnect Google Calendar in your Profile if this repeats.", "error")
+    }
   }
 
   const cancelMeeting = async () => {
@@ -323,7 +327,7 @@ export default function MeetingDetail() {
                 <p className="mt-1.5 inline-flex items-center gap-1.5 text-xs text-emerald-100/55"><Repeat size={12} />Meeting {m.series_index} of {m.series_total} in a repeating series</p>
               )}
               {m.agenda && <p className="mt-2 whitespace-pre-line text-sm text-emerald-100/65">{m.agenda}</p>}
-              {m.meet_link && <p className="mt-2 flex items-center gap-1.5 truncate text-xs text-emerald-100/45"><Link2 size={12} />{m.meet_link}</p>}
+              {m.meet_link && <p className="mt-2 flex items-center gap-1.5 truncate text-xs text-emerald-100/45"><Link2 size={12} />{m.meet_provider === "google" && <span className="font-medium text-emerald-300/80">Google Meet</span>}{m.meet_link}</p>}
             </div>
             <div className="flex flex-wrap gap-2">
               {m.status === "scheduled" && <JoinButton meeting={m} />}

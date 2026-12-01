@@ -34,6 +34,7 @@ Environment variables (`backend/.env`):
 | `TRUST_PROXY` | Set to `1` behind a proxy (Render) so rate limiting sees real client IPs |
 | `GROQ_STT_MODEL` | Optional. Speech-to-text model for audio notes (default `whisper-large-v3-turbo`) |
 | `AUDIO_SECONDS_PER_DAY_WORKSPACE`, `AUDIO_SECONDS_PER_DAY_TOTAL` | Optional. Daily audio allowance per workspace (default 2 hours) and for the whole app (default 6 hours), to stay inside Groq's free tier |
+| `GOOGLE_CLIENT_SECRET`, `GOOGLE_REDIRECT_URI` | Optional. With `GOOGLE_CLIENT_ID` they turn on automatic Google Meet links (see below). Keep the secret out of git and chat |
 | `GOOGLE_CLIENT_ID` | Optional. Turns on "Sign in with Google" (see below). Leave unset to switch it off |
 | `DATA_ENCRYPTION_KEY` | Optional. A long random string that encrypts two-step-verification secrets in the database. Set it once and never change it (if unset it is derived from `JWT_SECRET`). `render.yaml` generates one |
 | `REQUIRE_EMAIL_VERIFICATION` | Optional, default on. New accounts must confirm their email before the app emails them (only applies when email is configured). Set `0` to turn off |
@@ -81,6 +82,23 @@ OAuth client in Google Cloud (about 10 minutes). Menu names change now and then,
 How accounts are matched: a person who already has an account with the same email gets it linked (their password stays
 and, if they turned on two-step verification, the app still asks for the code). A Google-only account has no password until
 the person creates one under Profile (needed for two-step verification and account deletion).
+
+## Google Meet links made automatically (optional, free)
+Managers can tick **Create a Google Meet link for me** while scheduling. It needs the same Google Cloud project as Google
+sign-in, plus a few extra settings (menu names change now and then):
+
+1. **APIs & Services > Library**: search **Google Calendar API** and press **Enable**.
+2. **Google Auth Platform > Data Access > Add or remove scopes**: add `https://www.googleapis.com/auth/calendar.events` and save.
+3. **Clients >** your web client **> Authorized redirect URIs**: add `http://localhost:5001/google/oauth/callback`
+   (and, when deployed, `https://<your-api>.onrender.com/google/oauth/callback`). It must match `GOOGLE_REDIRECT_URI` exactly.
+4. Copy the **Client secret** into `backend/.env` as a proper line: `GOOGLE_CLIENT_SECRET=...` (never paste it in a chat or commit it).
+5. Restart the backend. **Profile > Google Calendar > Connect** (managers and above). While the app is in Google's "Testing"
+   state you will see "Google hasn't verified this app": choose Advanced > Continue (only your listed test users can).
+
+How it behaves: the Meet link is created on the organiser's own calendar, with no guests and no emails from Google (the app's own
+invitations still go out). Rescheduling or cancelling by the organiser updates or deletes that event. If Google is down or the
+permission expired, the meeting is still scheduled without a link and you are told why. A repeating series shares one link.
+Google's testing mode can expire the permission after about 7 days **[verify]**; the card then shows "Reconnect needed".
 
 ## Deployment (Render + Vercel, all free tiers)
 

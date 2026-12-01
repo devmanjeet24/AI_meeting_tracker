@@ -52,6 +52,7 @@ password_resets_collection = _LazyCollection("password_resets")
 email_verifications_collection = _LazyCollection("email_verifications")
 login_challenges_collection = _LazyCollection("login_challenges")
 audio_usage_collection = _LazyCollection("audio_usage")
+oauth_states_collection = _LazyCollection("oauth_states")
 twofa_failures_collection = _LazyCollection("twofa_failures")
 
 
@@ -75,6 +76,7 @@ def ensure_indexes():
         (email_verifications_collection, [("user_id", 1)], {}),
         (users_collection, [("google_sub", 1)], {"sparse": True}),
         (audio_usage_collection, [("day", 1), ("workspace_id", 1)], {"unique": True}),
+        (oauth_states_collection, [("state_hash", 1)], {"unique": True}),
         (login_challenges_collection, [("challenge_hash", 1)], {"unique": True}),
         (twofa_failures_collection, [("user_id", 1), ("at", -1)], {}),
         (comments_collection, [("workspace_id", 1), ("object_type", 1), ("object_id", 1), ("created_at", 1)], {}),

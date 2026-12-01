@@ -73,3 +73,13 @@ def occurrences(first_utc, tz, freq, count):
         wall = local.replace(tzinfo=None)
         out.append(wall.replace(tzinfo=zone).astimezone(timezone.utc))
     return out
+
+
+def valid_zone(tz):
+    """An IANA zone name the calendar services accept, else UTC (a plain regex is not enough for Google)."""
+    try:
+        from zoneinfo import ZoneInfo
+        ZoneInfo(tz)
+        return tz
+    except Exception:
+        return "UTC"

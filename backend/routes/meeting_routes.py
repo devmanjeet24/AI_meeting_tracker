@@ -13,7 +13,8 @@ from utils.access import meeting_scope, action_scope
 from utils.rbac import is_manager_up
 from utils.ratelimit import rate_limit
 from utils import ics as icsutil
-from utils.timeutil import parse_when, fmt_when, iso, end_of, TZ_RE, FREQUENCIES, occurrences
+from utils.timeutil import parse_when, fmt_when, iso, end_of, TZ_RE, FREQUENCIES, occurrences, valid_zone
+from services import google_calendar as gcal
 import uuid
 from bson.objectid import ObjectId
 from bson.errors import InvalidId
@@ -307,7 +308,11 @@ def update_meeting(meeting_id):
         _send_invites(updated, "meeting_updated", "Meeting updated", "REQUEST",
                       only=[u for u in (updated.get("attendee_ids") or []) if u in old])
 
-    return {"message": "updated"}
+    google_sync = None
+    if existing.get("google_event_id") and (time_changed or "title" in changes or "agenda" in changes):
+        google_sync = _google_sync_update({**existing, **changes})
+
+    return {"message": "updated", **({"google_sync": google_sync} if google_sync else {})}
 
 
 @meeting_bp.route("/<meeting_id>/regenerate", methods=["POST"])
@@ -421,6 +426,7 @@ def delete_meeting(meeting_id):
         return {"error": "Meeting not found"}, 404
 
     gone = [str(a["_id"]) for a in actions_collection.find({"meeting_id": meeting_id, "workspace_id": g.workspace_id}, {"_id": 1})]
+    _google_drop_event(existing or {})
     actions_collection.delete_many({"meeting_id": meeting_id, "workspace_id": g.workspace_id})
     comments_collection.delete_many({"workspace_id": g.workspace_id, "$or": [
         {"object_type": "meeting", "object_id": meeting_id},
@@ -542,6 +548,25 @@ def _clean_recurrence(value):
     return {"freq": value["freq"], "count": count}, None
 
 
+def _google_sync_update(meeting):
+    """Keep the Google event in step with a reschedule. Only the ORGANISER's calendar holds the event, so only the
+    organiser's own change touches it. Returns "ok" | "failed" | "skipped"."""
+    if not meeting.get("google_event_id") or meeting.get("google_owner_id") != g.user_id:
+        return "skipped"
+    try:
+        gcal.update_event(g.user, meeting["google_event_id"], meeting.get("title"), meeting.get("agenda"),
+                          parse_when(meeting["scheduled_at"]), int(meeting.get("duration_min") or 30), valid_zone(meeting.get("timezone", "UTC")))
+        return "ok"
+    except gcal.CalendarError:
+        return "failed"
+
+
+def _google_drop_event(meeting):
+    if meeting.get("google_event_id") and meeting.get("google_owner_id") == g.user_id:
+        gcal.delete_event(g.user, meeting["google_event_id"])
+
+
+
 @meeting_bp.route("/schedule", methods=["POST"])
 @require_perm("meeting.create")
 def schedule_meeting():
@@ -571,6 +596,22 @@ def schedule_meeting():
     times = occurrences(first_at, tz, recurrence["freq"], recurrence["count"]) if recurrence else [first_at]
     series_id = uuid.uuid4().hex if recurrence else None
 
+    meet_link, meet_extra, meet_error = fields.get("meet_link", ""), {}, None
+    if data.get("create_meet"):
+        if meet_link:
+            return {"error": "Either paste a meeting link or ask for a Google Meet link, not both"}, 400
+        if not gcal.is_connected(g.user):
+            return {"error": "Connect Google Calendar in your Profile first to create a Google Meet link"}, 400
+        try:
+            made = gcal.create_meet_event(g.user, title, fields.get("agenda", ""), first_at,
+                                          fields.get("duration_min", 30), valid_zone(tz))
+            meet_link = made["meet_link"]
+            meet_extra = {"meet_provider": "google", "google_owner_id": g.user_id}
+            if not recurrence:                      # a repeating series shares one link; its anchor event is left alone
+                meet_extra["google_event_id"] = made["event_id"]
+        except gcal.CalendarError as e:             # never block the meeting: it is scheduled, just without a link
+            meet_error = e.message
+
     docs = []
     for i, when in enumerate(times):
         doc = _new_meeting_doc({**data, "title": title, "notes": ""}, attendees, {
@@ -578,9 +619,10 @@ def schedule_meeting():
             "scheduled_at": iso(when),
             "timezone": tz,
             "duration_min": fields.get("duration_min", 30),
-            "meet_link": fields.get("meet_link", ""),
+            "meet_link": meet_link,
             "agenda": fields.get("agenda", ""),
             "ics_sequence": 0,
+            **meet_extra,
             **({"series_id": series_id, "series_index": i + 1, "series_total": len(times),
                 "recurrence": recurrence} if recurrence else {}),
         })
@@ -598,8 +640,11 @@ def schedule_meeting():
         _send_invites(docs[0], "meeting_scheduled", "Meeting scheduled", "REQUEST")
 
     out = _serialize(dict(docs[0]))
+    out.pop("google_owner_id", None)
     if recurrence:
         out["occurrence_ids"] = [d["_id"] for d in docs]
+    if meet_error:
+        out["meet_error"] = meet_error
     return jsonify(out), 201
 
 
@@ -630,6 +675,7 @@ def cancel_meeting(meeting_id):
         changes = {"status": "cancelled", "cancelled_at": _now(), "ics_sequence": int(m.get("ics_sequence") or 0) + 1}
         meetings_collection.update_one({"_id": m["_id"]}, {"$set": changes})
         cancelled.append({**m, **changes, "_id": str(m["_id"])})
+        _google_drop_event(m)
 
     activity.log("cancelled", "meeting", meeting_id, label=meeting.get("title"),
                  after={"count": len(cancelled)} if len(cancelled) > 1 else None)

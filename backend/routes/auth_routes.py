@@ -13,6 +13,7 @@ from database.db import (
     actions_collection, comments_collection, activity_collection, notifications_collection, password_resets_collection,
 )
 from services import mailer, verification, twofa, google_auth
+from services import google_calendar
 from utils.jwt_handler import generate_token
 from utils.ratelimit import rate_limit
 from middleware.auth_middleware import login_required
@@ -346,6 +347,7 @@ def delete_account():
         detach_user_data(m["workspace_id"], g.user_id)
         memberships_collection.delete_one({"_id": m["_id"]})
 
+    google_calendar.disconnect(g.user)                      # revoke the Calendar permission at Google too
     comments_collection.delete_many({"author_id": g.user_id})
     notifications_collection.delete_many({"user_id": g.user_id})
     password_resets_collection.delete_many({"user_id": g.user_id})

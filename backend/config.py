@@ -53,6 +53,10 @@ class Config:
     DATA_ENCRYPTION_KEY = os.getenv("DATA_ENCRYPTION_KEY")
     # Google sign-in. Leave GOOGLE_CLIENT_ID unset to switch the whole feature off.
     GOOGLE_CLIENT_ID = os.getenv("GOOGLE_CLIENT_ID")
+    # Google Meet links made automatically (needs the client SECRET too: the server exchanges the code).
+    GOOGLE_CLIENT_SECRET = os.getenv("GOOGLE_CLIENT_SECRET")
+    # Must be listed under "Authorized redirect URIs" of the OAuth client in Google Cloud, exactly as written.
+    GOOGLE_REDIRECT_URI = os.getenv("GOOGLE_REDIRECT_URI", "http://localhost:5001/google/oauth/callback")
     # Test-only: a JWKS file that replaces Google's public keys. It is honoured ONLY when MONGO_URI=mock
     # (the throw-away in-memory database), so it can never weaken a real deployment.
     GOOGLE_TEST_JWKS_FILE = os.getenv("GOOGLE_TEST_JWKS_FILE")
