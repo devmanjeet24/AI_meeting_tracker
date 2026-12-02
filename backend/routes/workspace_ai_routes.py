@@ -1,4 +1,5 @@
 from flask import Blueprint, jsonify, request, g
+from utils.payload import json_body, text
 from database.db import meetings_collection
 from middleware.auth_middleware import require_perm
 from services.ai_service import ask_across_meetings
@@ -17,8 +18,8 @@ FINISHED = {"status": {"$nin": ["scheduled", "cancelled"]}}
 def ask_workspace():
     """Ask a question across every meeting THIS USER may see. The visibility filter runs
     BEFORE retrieval, so nothing from other meetings can reach the model."""
-    data = request.get_json(silent=True) or {}
-    question = (data.get("question") or "").strip()
+    data = json_body()
+    question = text(data, "question")
     if not question:
         return {"error": "question is required"}, 400
     if len(question) > 500:

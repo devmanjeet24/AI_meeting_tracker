@@ -3,6 +3,7 @@ from datetime import datetime, timezone, timedelta
 from config import Config
 from urllib.parse import urlparse
 from flask import Blueprint, request, jsonify, g, Response
+from utils.payload import json_body, text
 from database.db import meetings_collection, actions_collection, users_collection, comments_collection
 from services.ai_service import process_meeting_notes, ask_about_meeting
 from services.workspace_service import workspace_members, member_ids
@@ -115,11 +116,11 @@ def _save_actions(items, meeting_id):
 
 def _new_meeting_doc(data, attendee_ids, extra=None):
     doc = {
-        "title": data.get("title"),
-        "notes": data.get("notes"),
+        "title": text(data, "title") or None,
+        "notes": text(data, "notes"),
         "participants": _clean_list(data.get("participants")),
         "tags": _clean_list(data.get("tags")),
-        "type": data.get("type"),
+        "type": text(data, "type") or None,
         "pinned": False,
         "workspace_id": g.workspace_id,
         "organizer_id": g.user_id,
@@ -134,9 +135,9 @@ def _new_meeting_doc(data, attendee_ids, extra=None):
 @require_perm("meeting.create")
 def create_meeting():
 
-    data = request.get_json(silent=True) or {}
+    data = json_body()
 
-    if not data.get("title") or not data.get("notes"):
+    if not text(data, "title") or not text(data, "notes"):
         return {"error": "title and notes are required"}, 400
 
     attendees, err = _clean_attendees(data.get("attendee_ids"))
@@ -157,8 +158,8 @@ def create_meeting():
 @rate_limit("ai", 20, per_user=True)
 def process_meeting():
 
-    data = request.get_json(silent=True) or {}
-    notes = (data.get("notes") or "").strip()
+    data = json_body()
+    notes = text(data, "notes")
 
     if not notes:
         return {"error": "notes are required"}, 400
@@ -254,7 +255,7 @@ def get_meeting(meeting_id):
 @require_perm("meeting.edit")
 def update_meeting(meeting_id):
 
-    data = request.get_json(silent=True) or {}
+    data = json_body()
     changes = {k: v for k, v in data.items() if k in EDITABLE}
 
     for key in ("participants", "tags", "decisions"):
@@ -268,6 +269,13 @@ def update_meeting(meeting_id):
 
     if "pinned" in changes:
         changes["pinned"] = bool(changes["pinned"])
+
+    for key in ("title", "type", "notes", "summary"):      # text fields must be text: a list/object here broke the page
+        if key in changes and not isinstance(changes[key], str):
+            return {"error": f"{key} must be text"}, 400
+    for key, limit in (("title", 300), ("type", 60), ("notes", Config.MAX_NOTES_CHARS), ("summary", 20000)):
+        if key in changes and len(changes[key]) > limit:
+            return {"error": f"{key} is too long (max {limit:,} characters)"}, 400
 
     if "title" in changes and not str(changes["title"]).strip():
         return {"error": "Title cannot be empty"}, 400
@@ -355,8 +363,8 @@ def ask(meeting_id):
     if not (meeting.get("notes") or "").strip():
         return {"error": "This meeting has no notes yet, so there is nothing to ask about."}, 400
 
-    data = request.get_json(silent=True) or {}
-    question = (data.get("question") or "").strip()
+    data = json_body()
+    question = text(data, "question")
     if not question:
         return {"error": "question is required"}, 400
 
@@ -571,8 +579,8 @@ def _google_drop_event(meeting):
 @require_perm("meeting.create")
 def schedule_meeting():
 
-    data = request.get_json(silent=True) or {}
-    title = (data.get("title") or "").strip()
+    data = json_body()
+    title = text(data, "title")
     if not title:
         return {"error": "title is required"}, 400
     if "scheduled_at" not in data:
@@ -659,7 +667,7 @@ def cancel_meeting(meeting_id):
     if meeting.get("status") != "scheduled":
         return {"error": "Only an upcoming meeting can be cancelled"}, 400
 
-    scope = (request.get_json(silent=True) or {}).get("scope", "one")
+    scope = (json_body()).get("scope", "one")
     if scope not in ("one", "future"):
         return {"error": "scope must be 'one' or 'future'"}, 400
 
@@ -700,7 +708,7 @@ def rsvp(meeting_id):
     if meeting.get("status") != "scheduled":
         return {"error": "You can only answer for an upcoming meeting"}, 400
 
-    answer = (request.get_json(silent=True) or {}).get("response")
+    answer = (json_body()).get("response")
     if answer not in ("yes", "maybe", "no"):
         return {"error": "response must be yes, maybe or no"}, 400
 
@@ -754,7 +762,7 @@ def add_notes(meeting_id):
     if meeting.get("status") != "scheduled":
         return {"error": "Notes can only be added to an upcoming meeting. Use Regenerate on finished ones."}, 400
 
-    notes = ((request.get_json(silent=True) or {}).get("notes") or "").strip()
+    notes = text(json_body(), "notes")
     if not notes:
         return {"error": "notes are required"}, 400
     if len(notes) > Config.MAX_NOTES_CHARS:

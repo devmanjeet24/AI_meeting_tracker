@@ -2,6 +2,7 @@ import csv
 import io
 from datetime import datetime, timezone
 from flask import Blueprint, jsonify, request, g, Response
+from utils.payload import json_body, text
 from database.db import actions_collection, meetings_collection, comments_collection
 from bson.objectid import ObjectId
 from bson.errors import InvalidId
@@ -33,7 +34,12 @@ def _validate(changes):
         return "Invalid status"
     if "priority" in changes and changes["priority"] not in PRIORITIES:
         return "Invalid priority"
-    if "task" in changes and not str(changes["task"]).strip():
+    for key, limit in (("task", 500), ("owner", 120), ("deadline", 60)):
+        if key in changes and not isinstance(changes[key], str):
+            return f"{key} must be text"
+        if key in changes and len(changes[key]) > limit:
+            return f"{key} is too long (max {limit} characters)"
+    if "task" in changes and not changes["task"].strip():
         return "Task cannot be empty"
     return None
 
@@ -51,6 +57,8 @@ def _resolve_assignee(changes):
     if "assignee_id" not in changes:
         return None
     aid = changes["assignee_id"]
+    if aid is not None and not isinstance(aid, str):
+        return "assignee must be a member of your workspace"
     if aid in (None, ""):
         changes["assignee_id"] = None
         return None
@@ -100,25 +108,31 @@ def get_actions():
 @require_perm("action.create")
 def create_action():
 
-    data = request.get_json(silent=True) or {}
-    task = (data.get("task") or "").strip()
+    data = json_body()
+    task = text(data, "task")
 
     if not task:
         return {"error": "Task is required"}, 400
 
-    extra = {"assignee_id": data.get("assignee_id"), "owner": data.get("owner", "")}
-    err = _resolve_assignee(extra)
+    extra = {"assignee_id": data.get("assignee_id"), "owner": data.get("owner") or "", "deadline": data.get("deadline") or "", "task": task}
+    err = _validate(extra) or _resolve_assignee(extra)
     if err:
         return {"error": err}, 400
+
+    meeting_id = data.get("meeting_id")
+    if meeting_id is not None:
+        oid = _oid(meeting_id) if isinstance(meeting_id, str) else None
+        if not oid or not meetings_collection.find_one({**meeting_scope(), "_id": oid}, {"_id": 1}):
+            return {"error": "Meeting not found"}, 404
 
     doc = {
         "task": task,
         "owner": extra["owner"],
         "assignee_id": extra["assignee_id"],
         "priority": data.get("priority") if data.get("priority") in PRIORITIES else "Medium",
-        "deadline": data.get("deadline", ""),
+        "deadline": extra["deadline"],
         "status": "Pending",
-        "meeting_id": data.get("meeting_id"),
+        "meeting_id": meeting_id,
         "workspace_id": g.workspace_id,
         "created_by": g.user_id,
         "created_at": datetime.now(timezone.utc).isoformat(),
@@ -160,7 +174,7 @@ def export_actions():
 @require_perm("action.status")
 def update_action(id):
 
-    data = request.get_json(silent=True) or {}
+    data = json_body()
     changes = {k: v for k, v in data.items() if k in MANAGER_FIELDS}
 
     if not changes:

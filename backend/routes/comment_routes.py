@@ -2,6 +2,7 @@ from datetime import datetime, timezone
 from bson.objectid import ObjectId
 from bson.errors import InvalidId
 from flask import Blueprint, jsonify, request, g
+from utils.payload import json_body, text
 from database.db import comments_collection, actions_collection, meetings_collection
 from middleware.auth_middleware import require_perm
 from services import activity
@@ -69,13 +70,13 @@ def list_comments():
 @require_perm("comment.write")
 @rate_limit("comment", 30, per_user=True)
 def add_comment():
-    data = request.get_json(silent=True) or {}
+    data = json_body()
     object_type, object_id = data.get("object_type"), data.get("object_id")
     obj = _load(object_type, object_id)
     if not obj:
         return {"error": "Not found"}, 404
 
-    body = (data.get("body") or "").strip()
+    body = text(data, "body")
     if not body:
         return {"error": "Comment cannot be empty"}, 400
     if len(body) > MAX_LEN:
@@ -83,7 +84,8 @@ def add_comment():
 
     members = {m["user_id"]: m for m in workspace_members(g.workspace_id)}
     mentions = []
-    for uid in data.get("mentions") or []:
+    wanted = data.get("mentions")
+    for uid in wanted if isinstance(wanted, list) else []:
         if isinstance(uid, str) and uid in members and uid != g.user_id and uid not in mentions:
             mentions.append(uid)
 

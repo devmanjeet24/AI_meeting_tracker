@@ -5,6 +5,7 @@ from datetime import datetime, timedelta, timezone
 import bcrypt
 from bson.objectid import ObjectId
 from flask import Blueprint, request, jsonify, g, Response
+from utils.payload import json_body, text, raw_text
 import json
 from pymongo.errors import DuplicateKeyError
 from config import Config
@@ -26,10 +27,22 @@ auth_bp = Blueprint("auth", __name__)
 EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
 
 
+PASSWORD_MAX_BYTES = 72     # bcrypt cannot use more (bcrypt 5 raises instead of cutting silently)
+
+
+def password_problem(password):
+    """A message if this is not an acceptable NEW password, else None."""
+    if len(password) < 6:
+        return "Password must be at least 6 characters"
+    if len(password.encode()) > PASSWORD_MAX_BYTES:
+        return f"Password is too long (at most {PASSWORD_MAX_BYTES} bytes, which is about {PASSWORD_MAX_BYTES} letters)"
+    return None
+
+
 def password_matches(user, given):
     """False (never an exception) when the account has no password, e.g. it only signs in with Google."""
     stored = user.get("password")
-    return bool(stored) and bcrypt.checkpw((given or "").encode(), stored)
+    return bool(stored) and isinstance(given, str) and len(given.encode()) <= PASSWORD_MAX_BYTES and bcrypt.checkpw(given.encode(), stored)
 
 
 def hash_token(token):
@@ -68,18 +81,19 @@ def invite_info(token):
 @rate_limit("register", 10)
 def register():
 
-    data = request.get_json(silent=True) or {}
+    data = json_body()
 
-    name = (data.get("name") or "").strip()
-    email = (data.get("email") or "").strip().lower()
-    password = data.get("password") or ""
-    invite_token = (data.get("invite_token") or "").strip()
+    name = text(data, "name")
+    email = text(data, "email").lower()
+    password = raw_text(data, "password")
+    invite_token = text(data, "invite_token")
 
     if not name or not EMAIL_RE.match(email):
         return {"error": "Valid name and email are required"}, 400
 
-    if len(password) < 6:
-        return {"error": "Password must be at least 6 characters"}, 400
+    problem = password_problem(password)
+    if problem:
+        return {"error": problem}, 400
 
     invite = None
     if invite_token:
@@ -131,9 +145,9 @@ def register():
 @rate_limit("login", 10)
 def login():
 
-    data = request.get_json(silent=True) or {}
+    data = json_body()
 
-    email = (data.get("email") or "").strip().lower()
+    email = text(data, "email").lower()
     password = data.get("password") or ""
 
     user = users_collection.find_one({"email": email})
@@ -179,11 +193,11 @@ def me():
 @login_required
 def update_me():
 
-    data = request.get_json(silent=True) or {}
+    data = json_body()
     changes = {}
 
     if "name" in data:
-        name = (data.get("name") or "").strip()
+        name = text(data, "name")
         if not name:
             return {"error": "Name is required"}, 400
         changes["name"] = name
@@ -207,12 +221,13 @@ def update_me():
 @rate_limit("password", 10)
 def change_password():
 
-    data = request.get_json(silent=True) or {}
-    current = data.get("current_password") or ""
-    new = data.get("new_password") or ""
+    data = json_body()
+    current = raw_text(data, "current_password")
+    new = raw_text(data, "new_password")
 
-    if len(new) < 6:
-        return {"error": "New password must be at least 6 characters"}, 400
+    problem = password_problem(new)
+    if problem:
+        return {"error": problem.replace("Password", "New password", 1)}, 400
 
     # a Google-only account has no password yet: it may create one without a "current" one
     if g.user.get("password") and not password_matches(g.user, current):
@@ -237,7 +252,7 @@ def change_password():
 def forgot_password():
     """Always answers the same way, so it cannot be used to find out which emails are registered."""
     generic = {"message": "If that email has an account, a reset link is on its way."}
-    email = ((request.get_json(silent=True) or {}).get("email") or "").strip().lower()
+    email = text(json_body(), "email").lower()
     if not EMAIL_RE.match(email):
         return generic
 
@@ -270,12 +285,13 @@ def forgot_password():
 @auth_bp.route("/reset", methods=["POST"])
 @rate_limit("reset", 10)
 def reset_password():
-    data = request.get_json(silent=True) or {}
-    token = (data.get("token") or "").strip()
-    new = data.get("new_password") or ""
+    data = json_body()
+    token = text(data, "token")
+    new = raw_text(data, "new_password")
 
-    if len(new) < 6:
-        return {"error": "New password must be at least 6 characters"}, 400
+    problem = password_problem(new)
+    if problem:
+        return {"error": problem.replace("Password", "New password", 1)}, 400
 
     row = password_resets_collection.find_one({"token_hash": hash_token(token)}) if token else None
     if not row or row.get("status") != "pending" or row["expires_at"] < datetime.now(timezone.utc).isoformat():
@@ -328,7 +344,7 @@ def export_my_data():
 def delete_account():
     """Permanently delete your account. Needs your password. An owner with teammates must hand over
     ownership first (otherwise their team would lose everything)."""
-    password = (request.get_json(silent=True) or {}).get("password") or ""
+    password = raw_text(json_body(), "password")
     if not g.user.get("password"):
         return {"error": "Create a password first (Profile, Password), then you can delete the account."}, 400
     if not password_matches(g.user, password):
@@ -363,7 +379,7 @@ def delete_account():
 @auth_bp.route("/verify", methods=["POST"])
 @rate_limit("verify", 10)
 def verify_email():
-    token = ((request.get_json(silent=True) or {}).get("token") or "").strip()
+    token = text(json_body(), "token")
     if not verification.confirm(token):
         return {"error": "This confirmation link is invalid or has expired"}, 400
     return {"message": "Email confirmed. Thank you!"}
@@ -396,7 +412,7 @@ def _end_other_sessions(user_id):
 
 def _needs_password_and_code():
     """Shared check for the sensitive actions. Returns an error response or None."""
-    data = request.get_json(silent=True) or {}
+    data = json_body()
     if not password_matches(g.user, data.get("password")):
         return {"error": "Password is incorrect"}, 401
     if not g.user.get("totp_enabled"):
@@ -411,7 +427,7 @@ def _needs_password_and_code():
 @auth_bp.route("/login/2fa", methods=["POST"])
 @rate_limit("login2fa", 10)
 def login_second_step():
-    data = request.get_json(silent=True) or {}
+    data = json_body()
     user, err = twofa.finish_challenge(data.get("challenge"), data.get("code"))
     if err == "expired":
         return {"error": "This sign-in expired. Please sign in again."}, 401
@@ -430,7 +446,7 @@ def login_second_step():
 def twofa_setup():
     if not g.user.get("password"):
         return {"error": "Create a password first (Profile, Password). Two-step verification asks for it."}, 400
-    if not password_matches(g.user, (request.get_json(silent=True) or {}).get("password")):
+    if not password_matches(g.user, (json_body()).get("password")):
         return {"error": "Password is incorrect"}, 401
     if g.user.get("totp_enabled"):
         return {"error": "Two-factor login is already on"}, 409
@@ -448,7 +464,7 @@ def twofa_enable():
         return {"error": "Start the setup first"}, 400
     if twofa.too_many_failures(g.user):
         return {"error": "Too many wrong codes. Try again in 15 minutes."}, 429
-    step = twofa.matching_step(pending, (request.get_json(silent=True) or {}).get("code"))
+    step = twofa.matching_step(pending, (json_body()).get("code"))
     if step is None:
         twofa.record_failure(g.user)
         return {"error": "That code is not right. Check the time on your phone and try the newest code."}, 400
@@ -501,7 +517,7 @@ def google_sign_in():
       * an existing CONFIRMED account is linked as it is (password and 2FA stay);
       * if that account has app 2FA on, Google sign-in still asks for the code.
     """
-    data = request.get_json(silent=True) or {}
+    data = json_body()
     try:
         who = google_auth.verify_id_token(data.get("credential"))
     except google_auth.GoogleUnavailable:
@@ -510,7 +526,7 @@ def google_sign_in():
         status = 404 if str(e) == "Google sign-in is not set up" else 401
         return {"error": str(e)}, status
 
-    invite_token = (data.get("invite_token") or "").strip()
+    invite_token = text(data, "invite_token")
     stamp = int(datetime.now(timezone.utc).timestamp())
     new_account = False
 

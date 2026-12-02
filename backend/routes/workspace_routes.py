@@ -4,6 +4,7 @@ from datetime import datetime, timedelta, timezone
 from bson.objectid import ObjectId
 from bson.errors import InvalidId
 from flask import Blueprint, request, jsonify, g
+from utils.payload import json_body, text
 from config import Config
 from database.db import (
     workspaces_collection, memberships_collection, invites_collection, users_collection,
@@ -76,7 +77,7 @@ def get_workspace():
 @require_perm("workspace.rename")
 def rename_workspace():
 
-    name = ((request.get_json(silent=True) or {}).get("name") or "").strip()
+    name = text(json_body(), "name")
     if not name or len(name) > 60:
         return {"error": "Name must be 1-60 characters"}, 400
 
@@ -91,9 +92,11 @@ def rename_workspace():
 @rate_limit("invite-create", 20, per_user=True)
 def create_invite():
 
-    data = request.get_json(silent=True) or {}
-    email = (data.get("email") or "").strip().lower()
+    data = json_body()
+    email = text(data, "email").lower()
     role = data.get("role") or "member"
+    if not isinstance(role, str):
+        return {"error": "You cannot invite someone with that role"}, 403
 
     if not EMAIL_RE.match(email):
         return {"error": "A valid email is required"}, 400
@@ -175,7 +178,7 @@ def revoke_invite(invite_id):
 def accept_invite():
     """For someone who ALREADY has an account and opens an invite link."""
 
-    token = ((request.get_json(silent=True) or {}).get("token") or "").strip()
+    token = text(json_body(), "token")
     inv, err = find_valid_invite(token)
     if err:
         return {"error": err}, 400
@@ -211,8 +214,8 @@ def accept_invite():
 @require_perm("team.manage")
 def change_role(user_id):
 
-    role = (request.get_json(silent=True) or {}).get("role")
-    if role not in assignable_roles(g.role):
+    role = json_body().get("role")
+    if not isinstance(role, str) or role not in assignable_roles(g.role):
         return {"error": "You cannot give that role"}, 403
 
     target = _member(user_id)
@@ -293,7 +296,7 @@ def leave_workspace():
 @require_perm("workspace.transfer")
 def transfer_ownership():
 
-    target_id = (request.get_json(silent=True) or {}).get("user_id")
+    target_id = (json_body()).get("user_id")
     target = _member(target_id) if target_id else None
     if not target or str(target_id) == g.user_id:
         return {"error": "Choose another member of this workspace"}, 400
