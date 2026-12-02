@@ -5,6 +5,7 @@ import Dashboard from "./pages/Dashboard"
 import UploadNotes from "./pages/UploadNotes"
 import Actions from "./pages/Actions"
 import ProtectedRoute from "./routes/ProtectedRoute"
+import AppShell from "./Layout/AppShell"
 import Meetings from "./pages/Meetings"
 import MeetingDetail from "./pages/MeetingDetail"
 import Profile from "./pages/Profile"
@@ -37,59 +38,23 @@ export default function App(){
 
         <Route path="/verify" element={<VerifyEmail/>}/>
 
-        <Route
-        path="/dashboard"
-        element={
-        <ProtectedRoute>
-        <Dashboard/>
-        </ProtectedRoute>
-        }
-        />
+        <Route element={<ProtectedRoute><AppShell/></ProtectedRoute>}>
 
-        <Route
-        path="/upload"
-        element={
-        <ProtectedRoute>
-        <UploadNotes/>
-        </ProtectedRoute>
-        }
-        />
+          <Route path="/dashboard" element={<Dashboard/>} />
+          <Route path="/upload" element={<UploadNotes/>} />
+          <Route path="/actions" element={<Actions/>} />
+          <Route path="/meetings" element={<Meetings/>} />
+          <Route path="/meetings/:id" element={<MeetingDetail/>} />
+          <Route path="/ask" element={<AskAI/>} />
+          <Route path="/insights" element={<Insights/>} />
+          <Route path="/calendar" element={<Calendar/>} />
+          <Route path="/schedule" element={<ScheduleMeeting/>} />
+          <Route path="/my-tasks" element={<MyTasks/>} />
+          <Route path="/activity" element={<Activity/>} />
+          <Route path="/team" element={<Team/>} />
+          <Route path="/profile" element={<Profile/>} />
 
-        <Route
-        path="/actions"
-        element={
-        <ProtectedRoute>
-        <Actions/>
-        </ProtectedRoute>
-        }
-        />
-
-        <Route
- path="/meetings"
- element={
- <ProtectedRoute>
- <Meetings/>
- </ProtectedRoute>
- }
-/>
-
-        <Route path="/meetings/:id" element={<ProtectedRoute><MeetingDetail/></ProtectedRoute>} />
-
-        <Route path="/ask" element={<ProtectedRoute><AskAI/></ProtectedRoute>} />
-
-        <Route path="/insights" element={<ProtectedRoute><Insights/></ProtectedRoute>} />
-
-        <Route path="/calendar" element={<ProtectedRoute><Calendar/></ProtectedRoute>} />
-
-        <Route path="/schedule" element={<ProtectedRoute><ScheduleMeeting/></ProtectedRoute>} />
-
-        <Route path="/my-tasks" element={<ProtectedRoute><MyTasks/></ProtectedRoute>} />
-
-        <Route path="/activity" element={<ProtectedRoute><Activity/></ProtectedRoute>} />
-
-        <Route path="/team" element={<ProtectedRoute><Team/></ProtectedRoute>} />
-
-        <Route path="/profile" element={<ProtectedRoute><Profile/></ProtectedRoute>} />
+        </Route>
 
         <Route path="*" element={<Navigate to="/dashboard" replace/>} />
 
