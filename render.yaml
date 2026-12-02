@@ -18,4 +18,23 @@ services:
       - key: GROQ_MODEL
         value: openai/gpt-oss-20b
       - key: CORS_ORIGINS
+        sync: false            # your Vercel URL, e.g. https://my-app.vercel.app
+      - key: FRONTEND_URL
+        sync: false            # same Vercel URL: used to build invite and password-reset links
+      - key: TRUST_PROXY
+        value: "1"             # Render sits behind a proxy, so rate limiting must read X-Forwarded-For
+      - key: GOOGLE_CLIENT_ID
+        sync: false            # optional: enables "Sign in with Google"
+      - key: GOOGLE_CLIENT_SECRET
+        sync: false            # optional: with the client id, enables automatic Google Meet links
+      - key: GOOGLE_REDIRECT_URI
+        sync: false            # https://<your-api>.onrender.com/google/oauth/callback (also add it in Google Cloud)
+      - key: DATA_ENCRYPTION_KEY
+        generateValue: true    # encrypts two-step-verification secrets in the database; keep it stable
+      - key: CRON_SECRET
+        generateValue: true    # copy this value into the GitHub secret CRON_SECRET (see reminders.yml)
+      # Email on Render free: SMTP ports are blocked there, so use Brevo's HTTP API (optional).
+      - key: BREVO_API_KEY
         sync: false
+      - key: MAIL_FROM
+        sync: false            # a sender address you verified in Brevo

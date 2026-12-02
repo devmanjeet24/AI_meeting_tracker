@@ -1,15 +1,18 @@
+import os
 from config import Config
+from utils.transcripts import ALLOWED, extract_text
 
 
 def read_uploaded_file(file):
-    """Read an uploaded .txt file in memory (nothing is saved to disk)."""
+    """Read an uploaded notes/transcript file in memory (nothing is saved to disk)."""
 
-    if not file.filename.lower().endswith(".txt"):
-        raise ValueError("Only .txt files are allowed")
+    ext = os.path.splitext(file.filename.lower())[1]
+    if ext not in ALLOWED:
+        raise ValueError("Allowed files: .txt, .md, .vtt, .srt, .docx, .pdf")
 
     raw = file.read(Config.MAX_UPLOAD_BYTES + 1)
 
     if len(raw) > Config.MAX_UPLOAD_BYTES:
         raise ValueError("File too large (max 2 MB)")
 
-    return raw.decode("utf-8", errors="replace")
+    return extract_text(ext, raw)

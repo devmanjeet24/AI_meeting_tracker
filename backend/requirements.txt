@@ -40,3 +40,6 @@ urllib3==2.6.3
 websockets==16.0
 Werkzeug==3.1.6
 gunicorn==25.1.0
+mongomock
+tzdata==2026.6
+pypdf==7.2.0
