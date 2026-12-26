@@ -8,7 +8,7 @@ import EmptyState from "../components/EmptyState"
 import JoinButton from "../components/JoinButton"
 import useUser from "../hooks/useUser"
 import { isManagerUp } from "../lib/roles"
-import { fmtWhen, fmtTime, dayKey, phase } from "../lib/time"
+import { fmtWhen, fmtTime, dayKey } from "../lib/time"
 import { btnPrimary, btnSecondary, badgeCls, errorBox, errorMessage } from "../lib/ui"
 
 const DOW = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]

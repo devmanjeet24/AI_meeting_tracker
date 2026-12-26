@@ -23,7 +23,7 @@ export default function Auth() {
   const inviteToken = new URLSearchParams(location.search).get("invite")
   const [invite, setInvite] = useState(null)
   const [inviteError, setInviteError] = useState("")
-  const { register, handleSubmit, getValues, setValue } = useForm({ defaultValues: { name: "", email: "", password: "" } })
+  const { register, handleSubmit, setValue } = useForm({ defaultValues: { name: "", email: "", password: "" } })
 
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState("")

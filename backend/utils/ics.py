@@ -9,7 +9,7 @@ _CTRL = re.compile(r"[\x00-\x08\x0b-\x1f\x7f]")
 
 def _esc(value):
     s = _CTRL.sub("", str(value or ""))
-    s = s.replace("\\", "\\\\").replace(";", "\;").replace(",", "\\,")
+    s = s.replace("\\", "\\\\").replace(";", "\\;").replace(",", "\\,")
     return s.replace("\r\n", "\n").replace("\r", "\n").replace("\n", "\\n")
 
 

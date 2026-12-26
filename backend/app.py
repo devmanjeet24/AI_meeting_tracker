@@ -119,4 +119,5 @@ def run_startup_tasks():
 # Local run only
 if __name__ == "__main__":
     port = int(os.environ.get("PORT", 5000))
-    app.run(host="0.0.0.0", port=port)
+    # 127.0.0.1 by default so the dev server is not exposed on your network; set HOST=0.0.0.0 to share it
+    app.run(host=os.environ.get("HOST", "127.0.0.1"), port=port)

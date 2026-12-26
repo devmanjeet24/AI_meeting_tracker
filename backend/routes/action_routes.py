@@ -148,6 +148,13 @@ def create_action():
     return jsonify(doc), 201
 
 
+def _csv_safe(value):
+    """Spreadsheet apps run cells that start with = + - @ as formulas: neutralise them."""
+    if isinstance(value, str) and value[:1] in ("=", "+", "-", "@", "\t", "\r"):
+        return "'" + value
+    return value
+
+
 @action_bp.route("/export", methods=["GET"])
 @require_perm("action.read")
 def export_actions():
@@ -158,10 +165,10 @@ def export_actions():
     writer.writerow(["Task", "Owner", "Priority", "Deadline", "Status", "Meeting"])
 
     for a in actions_collection.find(action_scope()).sort("_id", -1):
-        writer.writerow([
+        writer.writerow([_csv_safe(v) for v in (
             a.get("task"), a.get("owner"), a.get("priority"), a.get("deadline"),
             a.get("status"), titles.get(a.get("meeting_id"), ""),
-        ])
+        )])
 
     return Response(
         buf.getvalue(),

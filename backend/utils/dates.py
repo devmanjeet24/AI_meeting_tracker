@@ -19,6 +19,6 @@ def parse_deadline(value):
         return None
 
 
-def is_overdue(action):
+def is_overdue(action, today=None):
     d = parse_deadline(action.get("deadline"))
-    return bool(d and d < date.today() and action.get("status") != "Done")
+    return bool(d and d < (today or date.today()) and action.get("status") != "Done")

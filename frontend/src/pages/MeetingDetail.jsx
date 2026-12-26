@@ -401,9 +401,9 @@ export default function MeetingDetail() {
       )}
 
       {/* tabs */}
-      <div className="mb-6 flex gap-1 overflow-x-auto rounded-2xl border border-white/10 bg-black/20 p-1.5">
+      <div role="tablist" aria-label="Meeting sections" className="mb-6 flex gap-1 overflow-x-auto rounded-2xl border border-white/10 bg-black/20 p-1.5">
         {TABS.map(({ id: t, label, icon: Icon }) => (
-          <button key={t} onClick={() => setTab(t)}
+          <button key={t} type="button" role="tab" aria-selected={tab === t} onClick={() => setTab(t)}
             className={`flex flex-1 items-center justify-center gap-2 whitespace-nowrap rounded-xl px-4 py-2 text-sm font-medium transition ${tab === t ? "bg-emerald-400/15 text-emerald-200 shadow-[inset_0_0_0_1px_rgba(52,211,153,0.25)]" : "text-emerald-100/50 hover:text-emerald-100"}`}>
             <Icon size={15} /> {label}
             {t === "actions" && <span className="rounded-full bg-white/10 px-1.5 text-[10px] text-emerald-100">{m.actions?.length || 0}</span>}
@@ -512,7 +512,7 @@ export default function MeetingDetail() {
               <div ref={chatEnd} />
             </div>
             <form onSubmit={ask} className="mt-3 flex gap-2">
-              <Field value={question} onChange={(e) => setQuestion(e.target.value)} placeholder="Ask a question..." />
+              <Field aria-label="Your question" value={question} onChange={(e) => setQuestion(e.target.value)} placeholder="Ask a question..." />
               <button disabled={asking || !question.trim()} className={btnPrimary} aria-label="Send"><Send size={16} /></button>
             </form>
           </div>

@@ -36,14 +36,15 @@ def test_schedule_by_role(client, team, who, code):
 
 
 def test_schedule_stores_utc_and_defaults(client, team):
-    r = schedule(client, team, scheduled_at="2026-12-20T15:00:00+05:30")
+    day = (datetime.now(timezone.utc) + timedelta(days=30)).strftime("%Y-%m-%d")
+    r = schedule(client, team, scheduled_at=f"{day}T15:00:00+05:30")
     j = r.get_json()
-    assert j["scheduled_at"] == "2026-12-20T09:30:00+00:00" and j["status"] == "scheduled"
+    assert j["scheduled_at"] == f"{day}T09:30:00+00:00" and j["status"] == "scheduled"
     assert j["organizer_id"] == team.uid("manager") and j["duration_min"] == 45
 
 
 @pytest.mark.parametrize("over,msg", [
-    ({"scheduled_at": "2026-12-20T15:00:00"}, "timezone offset"),          # naive time is ambiguous: refused
+    ({"scheduled_at": "2099-01-01T15:00:00"}, "timezone offset"),          # naive time is ambiguous: refused
     ({"scheduled_at": "not a date"}, "timezone offset"),
     ({"scheduled_at": when(days=-2)}, "past"),
     ({"scheduled_at": when(days=900)}, "far"),

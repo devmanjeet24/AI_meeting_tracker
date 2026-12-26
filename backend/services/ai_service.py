@@ -25,6 +25,77 @@ def _json_from(text):
     return json.loads(text[start:end])
 
 
+def _as_text(v):
+    if v is None:
+        return ""
+    if isinstance(v, str):
+        return v.strip()
+    if isinstance(v, (int, float)) and not isinstance(v, bool):
+        return str(v)
+    if isinstance(v, (list, tuple)):
+        return ", ".join(t for t in (_as_text(x) for x in v) if t)
+    if isinstance(v, dict):
+        return ", ".join(t for t in (_as_text(x) for x in v.values()) if t)
+    return ""
+
+
+def _as_list(v):
+    if v is None or v == "":
+        return []
+    if isinstance(v, (list, tuple)):
+        return [t for t in (_as_text(x) for x in v) if t]
+    t = _as_text(v)
+    return [t] if t else []
+
+
+def normalize_analysis(data):
+    """The model's JSON can have any shape. Coerce it to the shape the app stores and renders."""
+    if not isinstance(data, dict):
+        return None
+    items = data.get("action_items")
+    if isinstance(items, dict):
+        items = [items]
+    if not isinstance(items, (list, tuple)):
+        items = []
+    actions = []
+    for a in items:
+        if not isinstance(a, dict):
+            continue
+        task = _as_text(a.get("task"))
+        if not task:
+            continue
+        pr = _as_text(a.get("priority")).capitalize()
+        actions.append({
+            "task": task,
+            "owner": _as_text(a.get("owner")),
+            "priority": pr if pr in ("High", "Medium", "Low") else "Medium",
+            "deadline": _as_text(a.get("deadline")),
+        })
+    out = dict(data)
+    out.update({
+        "summary": _as_text(data.get("summary")),
+        "decisions": _as_list(data.get("decisions")),
+        "topics": _as_list(data.get("topics")),
+        "risks": _as_list(data.get("risks")),
+        "sentiment": _as_text(data.get("sentiment")),
+        "follow_up_email": _as_text(data.get("follow_up_email")),
+        "action_items": actions,
+    })
+    return out
+
+
+def clean_history(history):
+    """Only well-formed {role, content} turns, last 6."""
+    if not isinstance(history, (list, tuple)):
+        return []
+    turns = []
+    for t in history:
+        if isinstance(t, dict) and isinstance(t.get("content"), str):
+            role = t.get("role") if t.get("role") in ("user", "assistant") else "user"
+            turns.append({"role": role, "content": t["content"][:4000]})
+    return turns[-6:]
+
+
 def process_meeting_notes(notes):
 
     today = date.today()
@@ -59,7 +130,7 @@ Meeting Notes:
 """
 
     try:
-        return _json_from(_chat(prompt))
+        return normalize_analysis(_json_from(_chat(prompt)))
     except Exception as e:
         print("Groq error:", e)
         return None
@@ -75,7 +146,7 @@ def ask_across_meetings(question, contexts, history=None):
             f"Summary: {c['summary']}\nDecisions: {c['decisions']}\nRisks: {c['risks']}\nNotes excerpt: {c['excerpt']}"
         )
     convo = ""
-    for turn in (history or [])[-6:]:
+    for turn in clean_history(history):
         convo += f"{turn.get('role', 'user')}: {turn.get('content', '')}\n"
 
     system = (
@@ -98,7 +169,7 @@ def ask_about_meeting(notes, summary, question, history=None):
 
     context = f"Summary:\n{summary or ''}\n\nFull notes:\n{notes}"
     convo = ""
-    for turn in (history or [])[-6:]:
+    for turn in clean_history(history):
         convo += f"{turn.get('role', 'user')}: {turn.get('content', '')}\n"
 
     system = (
