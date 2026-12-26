@@ -15,7 +15,7 @@ def _stem(w):
 
 
 def terms(question):
-    words = re.findall(r"[a-z0-9]{3,}", (question or "").lower())
+    words = re.findall(r"[^\W_]{3,}", (question or "").lower())
     return [_stem(w) for w in dict.fromkeys(words) if w not in _STOP]
 
 

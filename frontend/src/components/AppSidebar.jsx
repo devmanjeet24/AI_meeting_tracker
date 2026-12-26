@@ -1,5 +1,6 @@
-import { NavLink, useNavigate } from "react-router-dom"
-import { Sidebar, SidebarContent, SidebarFooter } from "@/components/ui/sidebar"
+import { useEffect, useLayoutEffect, useRef, useState } from "react"
+import { NavLink, useLocation, useNavigate } from "react-router-dom"
+import { Sidebar, SidebarContent, SidebarFooter, useSidebar } from "@/components/ui/sidebar"
 import { LayoutDashboard, FilePlus2, ListTodo, History, LogOut, UserCircle, Users, ListChecks, ScrollText, CalendarDays, Sparkles, BarChart3 } from "lucide-react"
 import Logo from "./Logo"
 import useUser from "../hooks/useUser"
@@ -23,8 +24,24 @@ const links = [
 export default function AppSidebar() {
 
   const navigate = useNavigate()
+  const { pathname } = useLocation()
   const [user] = useUser()
+  const { setOpenMobile } = useSidebar()
+  const navRef = useRef(null)
+  const [ind, setInd] = useState(null)   // the highlight that slides to the active link
   const visibleLinks = links.filter(l => !l.managerOnly || !user || isManagerUp(user.role))
+
+  const isActive = (to) => pathname === to || pathname.startsWith(to + "/")
+  const measure = () => {
+    const el = navRef.current?.querySelector("[data-active='true']")
+    setInd(el ? { top: el.offsetTop, height: el.offsetHeight } : null)
+  }
+  // measuring the DOM after layout is exactly what an effect is for
+  // eslint-disable-next-line react-hooks/set-state-in-effect
+  useLayoutEffect(() => { measure() }, [pathname, visibleLinks.length])
+
+  // the shell now stays mounted between pages, so the phone drawer must close itself after you pick a page
+  useEffect(() => { setOpenMobile(false) }, [pathname, setOpenMobile])
 
   const logout = () => {
     localStorage.removeItem("token")
@@ -47,27 +64,22 @@ export default function AppSidebar() {
           </div>
         )}
 
-        <nav className="flex flex-col gap-1">
+        <nav ref={navRef} className="relative flex flex-col gap-1">
 
-          {visibleLinks.map(({ to, label, icon: Icon }) => (
+          {ind && <span aria-hidden className="side-ind pointer-events-none absolute inset-x-0 top-0 rounded-xl" style={{ height: ind.height, transform: `translateY(${ind.top}px)` }} />}
+
+          {visibleLinks.map(({ to, label, icon: Icon }, idx) => (
             <NavLink
               key={to}
               to={to}
-              className={({ isActive }) =>
-                `group relative flex items-center gap-3 rounded-xl px-3 py-2.5 text-sm font-medium transition duration-300 ${
-                  isActive
-                    ? "bg-emerald-400/10 text-emerald-200 shadow-[inset_0_0_0_1px_rgba(52,211,153,0.2)]"
-                    : "text-emerald-100/55 hover:bg-white/5 hover:text-emerald-50"
-                }`
-              }
+              data-active={isActive(to)}
+              style={{ "--i": idx }}
+              className={`side-item group relative z-10 flex items-center gap-3 rounded-xl px-3 py-2.5 text-sm font-medium transition-colors duration-300 ${
+                isActive(to) ? "text-emerald-100" : "text-emerald-100/60 hover:text-emerald-50"
+              }`}
             >
-              {({ isActive }) => (
-                <>
-                  {isActive && <span className="absolute left-0 top-1/2 h-5 w-[3px] -translate-y-1/2 rounded-r bg-emerald-300 shadow-[0_0_12px_#34d399]" />}
-                  <Icon size={18} className="transition group-hover:scale-110" />
-                  {label}
-                </>
-              )}
+              <Icon size={18} className={`transition-all duration-300 ${isActive(to) ? "text-emerald-300" : "group-hover:translate-x-0.5 group-hover:scale-110"}`} />
+              {label}
             </NavLink>
           ))}
 

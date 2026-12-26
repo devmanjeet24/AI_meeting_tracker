@@ -154,17 +154,17 @@ export default function Actions(){
 
           <div className="mb-4 flex flex-col gap-3 lg:flex-row lg:items-center">
 
-            <div className="relative flex-1 lg:max-w-xs">
+            <div className="relative w-full lg:w-72 lg:flex-none">
               <Search size={16} className="absolute left-3.5 top-1/2 z-10 -translate-y-1/2 text-emerald-100/40" />
-              <Field placeholder="Search tasks or owners" value={search} onChange={(e) => setSearch(e.target.value)} className="!pl-10" />
+              <Field aria-label="Search tasks or owners" placeholder="Search tasks or owners" value={search} onChange={(e) => setSearch(e.target.value)} className="!pl-10" />
             </div>
 
-            <select value={priority} onChange={(e) => setPriority(e.target.value)} className="field-input lg:w-40">
+            <select value={priority} onChange={(e) => setPriority(e.target.value)} aria-label="Filter by priority" className="field-input lg:!w-44">
               <option value="All">All priorities</option>
               <option>High</option><option>Medium</option><option>Low</option>
             </select>
 
-            <select value={sort} onChange={(e) => setSort(e.target.value)} className="field-input lg:w-40">
+            <select value={sort} onChange={(e) => setSort(e.target.value)} aria-label="Sort tasks" className="field-input lg:!w-44">
               <option value="newest">Newest first</option>
               <option value="priority">By priority</option>
               <option value="deadline">By deadline</option>

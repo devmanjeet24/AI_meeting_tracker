@@ -3,6 +3,7 @@ import { Copy, Check, Trash2, Crown, UserPlus, LogOut, Link2, X, ShieldOff } fro
 import API from "../api/api"
 import DashboardLayout from "../Layout/DashboardLayout"
 import Loader from "../components/Loader"
+import Avatar from "../components/Avatar"
 import Field from "../components/fx/Field"
 import { useToast } from "../components/fx/Toast"
 import { btnPrimary, btnSecondary, errorBox, errorMessage, badgeCls, labelCls } from "../lib/ui"
@@ -111,9 +112,7 @@ export default function Team() {
                   const manageable = canManageTarget(me, m.role)
                   return (
                     <li key={m.user_id} className="flex flex-wrap items-center gap-3 py-3">
-                      <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-gradient-to-br from-emerald-300 to-emerald-600 text-sm font-semibold text-emerald-950">
-                        {(m.name || m.email)[0].toUpperCase()}
-                      </div>
+                      <Avatar name={m.name || m.email} size={38} />
                       <div className="min-w-0 flex-1">
                         <p className="truncate text-sm font-medium text-emerald-50">{m.name}</p>
                         <p className="truncate text-xs text-emerald-100/45">{m.email}</p>

@@ -170,6 +170,7 @@ def test_a_compression_bomb_pdf_is_refused_quickly_and_without_eating_memory():
     assert "Traceback" not in str(e.value)
 
 
+@pytest.mark.skipif(not hasattr(signal, "SIGALRM"), reason="SIGALRM is POSIX-only")
 def test_a_runaway_parser_is_stopped_by_the_alarm(monkeypatch):
     from pypdf._page import PageObject
     monkeypatch.setattr(PageObject, "extract_text", lambda self, *a, **k: time.sleep(5) or "never")

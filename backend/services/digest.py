@@ -19,7 +19,7 @@ def _lines(items, fmt):
 
 def build_digest(name, tasks, meetings, done_last_week, today):
     one = mailer.one_line
-    overdue = [t for t in tasks if is_overdue(t)]
+    overdue = [t for t in tasks if is_overdue(t, today)]
     soon = [t for t in tasks if t not in overdue and (parse_deadline(t.get("deadline")) or today + timedelta(days=99)) <= today + timedelta(days=7)]
     later = [t for t in tasks if t not in overdue and t not in soon]
     task_line = lambda t: f"{one(t.get('task'))}" + (f" (due {one(t['deadline'])})" if t.get("deadline") else "")

@@ -75,3 +75,7 @@ Thumbs.db
 *.local
 *.sqlite3
 !.env.example
+
+# Playwright
+frontend/test-results/
+frontend/playwright-report/
